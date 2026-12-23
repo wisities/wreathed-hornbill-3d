@@ -1,0 +1,728 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { CONTENT } from './data/content.js';
+import { createMossyBranch } from './scene/branch.js';
+
+// ---------------------------------------------------------------------------
+// Application State
+// ---------------------------------------------------------------------------
+const state = {
+  lang: 'th',
+  gender: 'male', // 'male' | 'female'
+  annotationsVisible: true,
+  activeCalloutId: null,
+  dykOpen: false,
+};
+
+// ---------------------------------------------------------------------------
+// DOM References
+// ---------------------------------------------------------------------------
+const canvas = document.getElementById('three-canvas');
+const loadingOverlay = document.getElementById('loading-overlay');
+const leaderSvg = document.getElementById('leader-lines-svg');
+const annotationsLayer = document.getElementById('annotations-layer');
+
+const ui = {
+  eyebrow: document.getElementById('ui-eyebrow'),
+  title: document.getElementById('ui-title'),
+  subtitle: document.getElementById('ui-subtitle'),
+  tagline: document.getElementById('ui-tagline'),
+  genderLabel: document.getElementById('ui-gender-label'),
+  maleLabel: document.getElementById('ui-male-label'),
+  femaleLabel: document.getElementById('ui-female-label'),
+  genderDesc: document.getElementById('ui-gender-desc'),
+  pouchSwatch: document.getElementById('pouch-swatch'),
+  iucnLabel: document.getElementById('ui-iucn-label'),
+  iucnBadge: document.getElementById('ui-iucn-badge'),
+  sizeLabel: document.getElementById('ui-size-label'),
+  sizeValue: document.getElementById('ui-size-value'),
+  childMarker: document.getElementById('ui-child-marker'),
+  habitatLabel: document.getElementById('ui-habitat-label'),
+  habitatValue: document.getElementById('ui-habitat-value'),
+  dykTitle: document.getElementById('ui-dyk-title'),
+  dykBody: document.getElementById('ui-dyk-body'),
+  dykToggle: document.getElementById('dyk-toggle'),
+  dykContent: document.getElementById('dyk-content'),
+  dykChevron: document.getElementById('dyk-chevron'),
+  hint: document.getElementById('ui-hint'),
+  loadingTitle: document.getElementById('loading-title'),
+  langTh: document.getElementById('lang-th'),
+  langEn: document.getElementById('lang-en'),
+  genderMale: document.getElementById('gender-male'),
+  genderFemale: document.getElementById('gender-female'),
+  btnZoomOut: document.getElementById('btn-zoom-out'),
+  btnZoomIn: document.getElementById('btn-zoom-in'),
+  btnReset: document.getElementById('btn-reset'),
+  btnAnnotations: document.getElementById('btn-annotations'),
+  btnFullscreen: document.getElementById('btn-fullscreen'),
+  infoPanel: document.getElementById('info-panel'),
+  mobilePanelToggle: document.getElementById('mobile-panel-toggle'),
+};
+
+// ---------------------------------------------------------------------------
+// Three.js Scene, Renderer, Camera & Lighting
+// ---------------------------------------------------------------------------
+const scene = new THREE.Scene();
+
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  alpha: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+// Crisp PBR reflections via RoomEnvironment + PMREMGenerator
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.72;
+
+// Camera (slightly angled 3/4 editorial profile showing bill, casque, throat & tail)
+const camera = new THREE.PerspectiveCamera(
+  36,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  100
+);
+
+function getDefaultCameraPose() {
+  const isDesktop = window.innerWidth > 900;
+  // Offset target slightly left on desktop so the specimen sits centered in the open right area
+  const targetX = isDesktop ? -0.42 : 0;
+  return {
+    position: new THREE.Vector3(targetX + 3.05, 0.88, 2.35),
+    target: new THREE.Vector3(targetX, 0.24, 0.0),
+  };
+}
+
+const initialPose = getDefaultCameraPose();
+camera.position.copy(initialPose.position);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.065;
+controls.target.copy(initialPose.target);
+controls.minDistance = 1.55;
+controls.maxDistance = 7.2;
+controls.maxPolarAngle = Math.PI * 0.78;
+controls.minPolarAngle = Math.PI * 0.14;
+controls.enablePan = false;
+
+// Realistic natural daylight lighting
+const hemiLight = new THREE.HemisphereLight(0xf6faee, 0x3b4f34, 1.15);
+hemiLight.position.set(0, 6, 0);
+scene.add(hemiLight);
+
+const keyLight = new THREE.DirectionalLight(0xfff9ea, 2.05);
+keyLight.position.set(3.8, 5.4, 3.6);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.camera.near = 0.5;
+keyLight.shadow.camera.far = 15;
+keyLight.shadow.camera.left = -3;
+keyLight.shadow.camera.right = 3;
+keyLight.shadow.camera.top = 3;
+keyLight.shadow.camera.bottom = -3;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight(0xd9ecd0, 0.9);
+rimLight.position.set(-4.2, 2.4, -3.0);
+scene.add(rimLight);
+
+// Subtle throat-pouch accent light that reacts when switching Male (yellow) / Female (blue)
+const throatAccentLight = new THREE.PointLight(0xfbbf24, 0.85, 1.4, 1.8);
+scene.add(throatAccentLight);
+
+// Soft ground shadow plane beneath the branch
+const shadowCatcher = new THREE.Mesh(
+  new THREE.PlaneGeometry(8, 8),
+  new THREE.ShadowMaterial({ opacity: 0.12 })
+);
+shadowCatcher.rotation.x = -Math.PI / 2;
+shadowCatcher.position.y = -1.45;
+shadowCatcher.receiveShadow = true;
+scene.add(shadowCatcher);
+
+// ---------------------------------------------------------------------------
+// Specimen Group (Bird + Mossy Branch + 4 Anatomical Pin Anchors)
+// ---------------------------------------------------------------------------
+const specimenGroup = new THREE.Group();
+scene.add(specimenGroup);
+
+const mossyBranch = createMossyBranch();
+mossyBranch.position.set(0.0, -0.31, 0.06);
+mossyBranch.rotation.y = 0.08;
+specimenGroup.add(mossyBranch);
+
+// Anatomical callout anchors in specimenGroup local space
+// Verified directly against normalized GLB vertex bounds (beak tip +Z=1.12, casque top Y=1.28, tail -Z=-1.12)
+const CALLOUT_ANCHORS = [
+  {
+    id: 1,
+    // 1. Throat pouch (ถุงใต้คอมีแถบดำ) — bare throat skin directly beneath lower mandible
+    localPos: new THREE.Vector3(0.06, 0.90, 0.30),
+    cardSide: 'right',
+    cardSlotY: 0.62,
+    focusOffset: new THREE.Vector3(1.45, 0.14, 1.15),
+  },
+  {
+    id: 2,
+    // 2. Ridged bill base (รอยหยักข้างปาก) — corrugated base of the pale beak
+    localPos: new THREE.Vector3(0.08, 1.03, 0.62),
+    cardSide: 'right',
+    cardSlotY: 0.36,
+    focusOffset: new THREE.Vector3(1.42, 0.18, 1.25),
+  },
+  {
+    id: 3,
+    // 3. Low corrugated casque (โหนกเตี้ยเป็นลอน) — upper ridge of the casque
+    localPos: new THREE.Vector3(0.04, 1.24, 0.50),
+    cardSide: 'right',
+    cardSlotY: 0.12,
+    focusOffset: new THREE.Vector3(1.45, 0.38, 1.18),
+  },
+  {
+    id: 4,
+    // 4. Pure white tail (หางขาวล้วน) — center of white tail feathers
+    localPos: new THREE.Vector3(0.0, -0.58, -0.82),
+    cardSide: 'left',
+    cardSlotY: 0.76,
+    focusOffset: new THREE.Vector3(1.75, -0.1, -1.45),
+  },
+];
+
+const anchorObjects = new Map();
+CALLOUT_ANCHORS.forEach((cfg) => {
+  const obj = new THREE.Object3D();
+  obj.position.copy(cfg.localPos);
+  specimenGroup.add(obj);
+  anchorObjects.set(cfg.id, obj);
+});
+
+// Subtle glowing anatomical ring on throat pouch that updates color for Male/Female
+const throatRingGeo = new THREE.RingGeometry(0.055, 0.078, 32);
+const throatRingMat = new THREE.MeshBasicMaterial({
+  color: 0xfacc15,
+  transparent: true,
+  opacity: 0.55,
+  side: THREE.DoubleSide,
+  depthTest: false,
+});
+const throatRing = new THREE.Mesh(throatRingGeo, throatRingMat);
+throatRing.position.copy(CALLOUT_ANCHORS[0].localPos);
+specimenGroup.add(throatRing);
+
+// Track loaded bird materials for subtle gender tint feedback
+const birdMaterials = [];
+let loadedBirdRoot = null;
+
+// Load public/models/wreathed-hornbill.glb (uses BASE_URL so GitHub Pages subpaths resolve cleanly)
+const loader = new GLTFLoader();
+loader.load(
+  `${import.meta.env.BASE_URL}models/wreathed-hornbill.glb`,
+  (gltf) => {
+    const model = gltf.scene;
+    loadedBirdRoot = model;
+
+    // Auto-center & normalize scale
+    const rawBox = new THREE.Box3().setFromObject(model);
+    const rawSize = rawBox.getSize(new THREE.Vector3());
+    const rawCenter = rawBox.getCenter(new THREE.Vector3());
+
+    const targetHeight = 2.25;
+    const scale = targetHeight / rawSize.y;
+    model.scale.setScalar(scale);
+
+    // Center X/Z and place feet right on top of the mossy branch
+    model.position.set(
+      -rawCenter.x * scale,
+      -rawCenter.y * scale + 0.16,
+      -rawCenter.z * scale
+    );
+
+    model.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        if (child.material) {
+          const mats = Array.isArray(child.material)
+            ? child.material
+            : [child.material];
+          mats.forEach((m) => {
+            m.envMapIntensity = 0.85;
+            if (typeof m.roughness === 'number') {
+              m.roughness = Math.min(0.92, Math.max(0.35, m.roughness));
+            }
+            birdMaterials.push(m);
+          });
+        }
+      }
+    });
+
+    specimenGroup.add(model);
+
+    // Inspect actual scaled bounding box & align throat light
+    const finalBox = new THREE.Box3().setFromObject(model);
+    throatAccentLight.position.copy(CALLOUT_ANCHORS[0].localPos).add(new THREE.Vector3(0.35, 0.05, 0.35));
+
+    // Expose read-only inspection helper for verification
+    window.__hornbillDebug = {
+      boxMin: finalBox.min.toArray(),
+      boxMax: finalBox.max.toArray(),
+      anchors: CALLOUT_ANCHORS.map((a) => ({ id: a.id, pos: a.localPos.toArray() })),
+      meshCount: birdMaterials.length,
+    };
+
+    applyGenderVisuals();
+
+    // Fade out loading overlay
+    loadingOverlay.classList.add('opacity-0', 'pointer-events-none');
+    setTimeout(() => {
+      loadingOverlay.style.display = 'none';
+    }, 500);
+  },
+  undefined,
+  (err) => {
+    console.error('Failed to load wreathed-hornbill.glb:', err);
+    ui.loadingTitle.textContent = 'ไม่สามารถโหลดไฟล์โมเดล 3 มิติได้';
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Smooth Camera Focus Animation
+// ---------------------------------------------------------------------------
+const camAnim = {
+  active: false,
+  startTime: 0,
+  duration: 780,
+  fromPos: new THREE.Vector3(),
+  toPos: new THREE.Vector3(),
+  fromTarget: new THREE.Vector3(),
+  toTarget: new THREE.Vector3(),
+};
+
+function animateCameraTo(toPos, toTarget, duration = 780) {
+  camAnim.active = true;
+  camAnim.startTime = performance.now();
+  camAnim.duration = duration;
+  camAnim.fromPos.copy(camera.position);
+  camAnim.toPos.copy(toPos);
+  camAnim.fromTarget.copy(controls.target);
+  camAnim.toTarget.copy(toTarget);
+}
+
+// Cancel programmatic animation if user grabs the canvas
+controls.addEventListener('start', () => {
+  camAnim.active = false;
+});
+
+function focusCallout(id) {
+  if (state.activeCalloutId === id) {
+    // Clicking active pin again resets view
+    resetCamera();
+    return;
+  }
+  const cfg = CALLOUT_ANCHORS.find((a) => a.id === id);
+  const anchorObj = anchorObjects.get(id);
+  if (!cfg || !anchorObj) return;
+
+  state.activeCalloutId = id;
+  updateCalloutActiveStyles();
+
+  const worldPos = new THREE.Vector3();
+  anchorObj.getWorldPosition(worldPos);
+  const targetPos = worldPos.clone();
+  const destCam = worldPos.clone().add(cfg.focusOffset);
+  animateCameraTo(destCam, targetPos, 820);
+}
+
+function resetCamera() {
+  state.activeCalloutId = null;
+  updateCalloutActiveStyles();
+  const pose = getDefaultCameraPose();
+  animateCameraTo(pose.position, pose.target, 760);
+}
+
+function zoomCamera(factor) {
+  camAnim.active = false;
+  const offset = camera.position.clone().sub(controls.target);
+  const currentDist = offset.length();
+  const nextDist = THREE.MathUtils.clamp(
+    currentDist * factor,
+    controls.minDistance,
+    controls.maxDistance
+  );
+  offset.setLength(nextDist);
+  const dest = controls.target.clone().add(offset);
+  animateCameraTo(dest, controls.target.clone(), 340);
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic 3D-to-2D Projected Callout Pins & SVG Leader Lines
+// ---------------------------------------------------------------------------
+const pinElements = new Map();
+const cardElements = new Map();
+const lineElements = new Map();
+
+function buildAnnotationDOM() {
+  annotationsLayer.innerHTML = '';
+  leaderSvg.innerHTML = '';
+
+  CALLOUT_ANCHORS.forEach((cfg) => {
+    // Pin button
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'callout-pin';
+    pin.textContent = String(cfg.id);
+    pin.setAttribute('aria-label', `Feature ${cfg.id}`);
+    pin.addEventListener('click', () => focusCallout(cfg.id));
+    annotationsLayer.appendChild(pin);
+    pinElements.set(cfg.id, pin);
+
+    // Editorial white info card
+    const card = document.createElement('div');
+    card.className = 'callout-card';
+    card.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="callout-card-num">${cfg.id}</span>
+        <h3 class="callout-card-title"></h3>
+      </div>
+      <p class="callout-card-body"></p>
+    `;
+    card.addEventListener('click', () => focusCallout(cfg.id));
+    annotationsLayer.appendChild(card);
+    cardElements.set(cfg.id, card);
+
+    // SVG polyline leader line + tiny terminal dot
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    const lineShadow = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    lineShadow.setAttribute('fill', 'none');
+    lineShadow.setAttribute('stroke', 'rgba(22, 38, 25, 0.16)');
+    lineShadow.setAttribute('stroke-width', '3.5');
+    lineShadow.setAttribute('stroke-linecap', 'round');
+    lineShadow.setAttribute('stroke-linejoin', 'round');
+
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', '#ffffff');
+    line.setAttribute('stroke-width', '1.8');
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('stroke-linejoin', 'round');
+
+    g.appendChild(lineShadow);
+    g.appendChild(line);
+    leaderSvg.appendChild(g);
+    lineElements.set(cfg.id, { g, line, lineShadow });
+  });
+}
+
+function updateCalloutActiveStyles() {
+  CALLOUT_ANCHORS.forEach((cfg) => {
+    const isActive = state.activeCalloutId === cfg.id;
+    pinElements.get(cfg.id)?.classList.toggle('active', isActive);
+    cardElements.get(cfg.id)?.classList.toggle('active', isActive);
+    const l = lineElements.get(cfg.id);
+    if (l) {
+      l.line.setAttribute('stroke', isActive ? '#f59e0b' : '#ffffff');
+      l.line.setAttribute('stroke-width', isActive ? '2.4' : '1.8');
+    }
+  });
+}
+
+const tempVec = new THREE.Vector3();
+
+function updateAnnotationsProjection() {
+  if (!state.annotationsVisible) return;
+
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const isDesktop = w > 900;
+  const panelRightEdge = isDesktop ? 378 : 16;
+
+  // Card horizontal anchor columns so cards sit cleanly in the margin without overlapping the bird
+  const rightCardX = Math.max(panelRightEdge + 260, w - 252);
+  const leftCardX = isDesktop ? panelRightEdge + 18 : 14;
+
+  CALLOUT_ANCHORS.forEach((cfg) => {
+    const anchorObj = anchorObjects.get(cfg.id);
+    const pin = pinElements.get(cfg.id);
+    const card = cardElements.get(cfg.id);
+    const lineObj = lineElements.get(cfg.id);
+    if (!anchorObj || !pin || !card || !lineObj) return;
+
+    anchorObj.getWorldPosition(tempVec);
+    tempVec.project(camera);
+
+    // Hide if behind camera
+    const behind = tempVec.z > 1;
+    if (behind) {
+      pin.style.opacity = '0';
+      card.style.opacity = '0';
+      lineObj.g.style.opacity = '0';
+      return;
+    }
+
+    const px = (tempVec.x * 0.5 + 0.5) * w;
+    const py = (-tempVec.y * 0.5 + 0.5) * h;
+
+    pin.style.opacity = '1';
+    pin.style.left = `${px}px`;
+    pin.style.top = `${py}px`;
+
+    // Position editorial card cleanly in its designated side rail
+    const cardWidth = card.offsetWidth || 230;
+    const cardHeight = card.offsetHeight || 76;
+
+    let cardX;
+    let cardY;
+
+    if (isDesktop) {
+      if (cfg.cardSide === 'right') {
+        cardX = rightCardX;
+      } else {
+        cardX = leftCardX;
+      }
+      cardY = Math.min(h - cardHeight - 82, Math.max(20, cfg.cardSlotY * h - cardHeight / 2));
+    } else {
+      // Compact placement on narrow viewports
+      cardX = cfg.id % 2 === 1 ? w - cardWidth - 12 : 12;
+      cardY = Math.min(h - cardHeight - 84, Math.max(62, (0.14 + (cfg.id - 1) * 0.19) * h));
+    }
+
+    card.style.opacity = '1';
+    card.style.left = `${cardX}px`;
+    card.style.top = `${cardY}px`;
+
+    // Connect pin center -> elbow -> nearest vertical edge of card
+    const connectToLeftEdge = cardX > px;
+    const cx = connectToLeftEdge ? cardX : cardX + cardWidth;
+    const cy = cardY + Math.min(28, cardHeight * 0.42);
+    const elbowX = connectToLeftEdge
+      ? Math.max(px + 22, cx - 28)
+      : Math.min(px - 22, cx + 28);
+
+    const points = `${px.toFixed(1)},${py.toFixed(1)} ${elbowX.toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${cy.toFixed(1)}`;
+    lineObj.g.style.opacity = '1';
+    lineObj.line.setAttribute('points', points);
+    lineObj.lineShadow.setAttribute('points', points);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// UI Localization & Gender State Synchronization
+// ---------------------------------------------------------------------------
+function renderTextContent() {
+  const t = CONTENT[state.lang];
+  document.documentElement.lang = state.lang;
+
+  ui.eyebrow.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-forest-600"></span>${t.eyebrow}`;
+  ui.title.textContent = t.title;
+  ui.subtitle.innerHTML = `${t.subtitleCommon} <span class="not-italic text-forest-700/50 mx-1">·</span> <span>${t.subtitleSci}</span>`;
+  ui.tagline.textContent = t.tagline;
+
+  ui.genderLabel.textContent = t.genderLabel;
+  ui.maleLabel.textContent = t.maleLabel;
+  ui.femaleLabel.textContent = t.femaleLabel;
+  ui.genderDesc.textContent = t.genderDesc[state.gender];
+
+  ui.iucnLabel.textContent = t.iucnLabel;
+  ui.iucnBadge.textContent = t.iucnBadge;
+  ui.sizeLabel.textContent = t.sizeLabel;
+  ui.sizeValue.textContent = t.sizeValue;
+  ui.childMarker.textContent = t.childMarker;
+
+  ui.habitatLabel.textContent = t.habitatLabel;
+  ui.habitatValue.textContent = t.habitatValue;
+  ui.dykTitle.textContent = t.dykTitle;
+  ui.dykBody.textContent = t.dykBody;
+  ui.hint.textContent = t.hint;
+  ui.loadingTitle.textContent = t.loadingTitle;
+  ui.mobilePanelToggle.querySelector('span').textContent = t.mobileToggle;
+
+  ui.btnZoomOut.title = t.tooltips.zoomOut;
+  ui.btnZoomIn.title = t.tooltips.zoomIn;
+  ui.btnReset.title = t.tooltips.reset;
+  ui.btnAnnotations.title = t.tooltips.annotations;
+  ui.btnFullscreen.title = t.tooltips.fullscreen;
+
+  // Update 4 callout card texts
+  t.callouts.forEach((c) => {
+    const card = cardElements.get(c.id);
+    if (!card) return;
+    card.querySelector('.callout-card-title').textContent = c.title;
+    card.querySelector('.callout-card-body').textContent = c.body;
+  });
+
+  // Update language toggle pills
+  const isTh = state.lang === 'th';
+  ui.langTh.className = `toggle-pill px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all ${
+    isTh ? 'bg-forest-900 text-white shadow-sm' : 'text-forest-800/80 hover:text-forest-950'
+  }`;
+  ui.langEn.className = `toggle-pill px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all ${
+    !isTh ? 'bg-forest-900 text-white shadow-sm' : 'text-forest-800/80 hover:text-forest-950'
+  }`;
+}
+
+function applyGenderVisuals() {
+  const isMale = state.gender === 'male';
+
+  // Update gender toggle buttons
+  ui.genderMale.className = `gender-btn flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full transition-all ${
+    isMale ? 'bg-forest-900 text-white shadow-sm' : 'text-forest-800/80 hover:text-forest-950'
+  }`;
+  ui.genderFemale.className = `gender-btn flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full transition-all ${
+    !isMale ? 'bg-forest-900 text-white shadow-sm' : 'text-forest-800/80 hover:text-forest-950'
+  }`;
+
+  // Update throat pouch visual swatch
+  ui.pouchSwatch.className = `shrink-0 mt-0.5 w-8 h-8 rounded-xl border border-black/10 shadow-inner relative overflow-hidden transition-colors duration-300 ${
+    isMale
+      ? 'bg-gradient-to-b from-amber-300 to-amber-400'
+      : 'bg-gradient-to-b from-sky-300 to-sky-500'
+  }`;
+
+  // Update gender description text
+  ui.genderDesc.textContent = CONTENT[state.lang].genderDesc[state.gender];
+
+  // Subtle 3D throat pouch light & indicator ring shift
+  throatAccentLight.color.setHex(isMale ? 0xfbbf24 : 0x38bdf8);
+  throatAccentLight.intensity = isMale ? 0.95 : 1.1;
+  throatRingMat.color.setHex(isMale ? 0xfacc15 : 0x38bdf8);
+
+  // Subtle overall plumage warmth shift on PBR material
+  birdMaterials.forEach((mat) => {
+    if (mat.color) {
+      mat.color.setHex(isMale ? 0xffffff : 0xedf4ff);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Event Listeners
+// ---------------------------------------------------------------------------
+ui.langTh.addEventListener('click', () => {
+  if (state.lang !== 'th') {
+    state.lang = 'th';
+    renderTextContent();
+  }
+});
+
+ui.langEn.addEventListener('click', () => {
+  if (state.lang !== 'en') {
+    state.lang = 'en';
+    renderTextContent();
+  }
+});
+
+ui.genderMale.addEventListener('click', () => {
+  if (state.gender !== 'male') {
+    state.gender = 'male';
+    applyGenderVisuals();
+  }
+});
+
+ui.genderFemale.addEventListener('click', () => {
+  if (state.gender !== 'female') {
+    state.gender = 'female';
+    applyGenderVisuals();
+  }
+});
+
+// Collapsible "Did you know?" card
+ui.dykToggle.addEventListener('click', () => {
+  state.dykOpen = !state.dykOpen;
+  ui.dykToggle.setAttribute('aria-expanded', String(state.dykOpen));
+  ui.dykChevron.style.transform = state.dykOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+  if (state.dykOpen) {
+    ui.dykContent.style.maxHeight = `${ui.dykContent.scrollHeight + 16}px`;
+    ui.dykContent.style.opacity = '1';
+  } else {
+    ui.dykContent.style.maxHeight = '0px';
+    ui.dykContent.style.opacity = '0';
+  }
+});
+
+// Bottom-right toolbar controls
+ui.btnZoomOut.addEventListener('click', () => zoomCamera(1.22));
+ui.btnZoomIn.addEventListener('click', () => zoomCamera(0.8));
+ui.btnReset.addEventListener('click', () => resetCamera());
+
+ui.btnAnnotations.addEventListener('click', () => {
+  state.annotationsVisible = !state.annotationsVisible;
+  ui.btnAnnotations.classList.toggle('active', state.annotationsVisible);
+  ui.btnAnnotations.setAttribute('aria-pressed', String(state.annotationsVisible));
+  annotationsLayer.classList.toggle('annotations-hidden', !state.annotationsVisible);
+  leaderSvg.classList.toggle('annotations-hidden', !state.annotationsVisible);
+});
+
+ui.btnFullscreen.addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  } else {
+    document.exitFullscreen?.().catch(() => {});
+  }
+});
+
+// Mobile sidebar toggle
+ui.mobilePanelToggle.addEventListener('click', () => {
+  ui.infoPanel.classList.toggle('mobile-collapsed');
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------------------------------------------------------------------------
+// Initialization & Render Loop
+// ---------------------------------------------------------------------------
+buildAnnotationDOM();
+renderTextContent();
+applyGenderVisuals();
+
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const elapsed = clock.getElapsedTime();
+
+  // Gentle natural perched breathing motion
+  if (loadedBirdRoot) {
+    specimenGroup.position.y = Math.sin(elapsed * 1.35) * 0.014;
+    specimenGroup.rotation.z = Math.sin(elapsed * 0.75) * 0.008;
+  }
+
+  // Keep throat pouch indicator ring facing camera with soft pulse
+  throatRing.quaternion.copy(camera.quaternion);
+  const pulse = 1 + Math.sin(elapsed * 2.8) * 0.14;
+  throatRing.scale.setScalar(pulse);
+  throatRingMat.opacity = state.annotationsVisible ? 0.35 + Math.sin(elapsed * 2.8) * 0.15 : 0;
+
+  // Smooth camera transition
+  if (camAnim.active) {
+    const t = Math.min(1, (performance.now() - camAnim.startTime) / camAnim.duration);
+    const ease = 1 - Math.pow(1 - t, 3);
+    camera.position.lerpVectors(camAnim.fromPos, camAnim.toPos, ease);
+    controls.target.lerpVectors(camAnim.fromTarget, camAnim.toTarget, ease);
+    if (t >= 1) {
+      camAnim.active = false;
+    }
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+  updateAnnotationsProjection();
+}
+
+animate();

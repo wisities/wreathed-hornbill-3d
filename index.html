@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>นกเงือกกรามช้าง · Wreathed Hornbill (Rhyticeros undulatus) — Interactive 3D Field Guide</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231f3a25'/%3E%3Cpath d='M18 36c4-12 16-18 28-14-4 3-7 7-8 12 4-1 8 0 11 2-8 5-19 7-31 0z' fill='%23facc15'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"IBM Plex Sans Thai"', 'system-ui', 'sans-serif'],
+            serif: ['"Newsreader"', 'Georgia', 'serif'],
+          },
+          colors: {
+            forest: {
+              950: '#162619',
+              900: '#1f3624',
+              800: '#29472f',
+              700: '#355c3d',
+              600: '#497350',
+            },
+            sage: {
+              100: '#eef4e6',
+              200: '#dce7cd',
+              300: '#b7c99c',
+              400: '#93ad78',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body class="font-sans text-forest-950 antialiased overflow-hidden select-none">
+  <!-- Background: Soft Sage-Green Tropical Forest Silhouette -->
+  <div id="forest-bg" class="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
+    <!-- Subtle sunlit radial glow behind specimen -->
+    <div class="absolute inset-0 bg-[radial-gradient(circle_at_64%_46%,rgba(241,247,232,0.42)_0%,rgba(183,201,156,0.12)_42%,rgba(123,151,98,0.22)_100%)]"></div>
+
+    <!-- Distant misty canopy silhouette layer -->
+    <svg class="absolute bottom-0 left-0 w-full h-[54vh] opacity-[0.14]" viewBox="0 0 1440 420" preserveAspectRatio="none" aria-hidden="true">
+      <path fill="#385234" d="M0,420 L0,255 Q42,225 78,248 Q125,180 180,210 Q230,150 295,195 Q340,175 390,215 Q455,140 530,192 Q595,120 675,180 Q735,145 795,198 Q870,130 945,188 Q1010,150 1075,205 Q1145,115 1230,178 Q1295,135 1365,190 Q1405,175 1440,200 L1440,420 Z" />
+    </svg>
+
+    <!-- Midground tropical trees & palms silhouette layer -->
+    <svg class="absolute bottom-0 left-0 w-full h-[42vh] opacity-[0.16]" viewBox="0 0 1440 360" preserveAspectRatio="none" aria-hidden="true">
+      <path fill="#274027" d="M0,360 L0,295 Q60,260 110,275 L122,190 Q90,175 65,188 Q98,155 130,168 Q115,135 145,138 Q162,155 152,175 Q185,155 212,172 Q178,185 155,192 L162,285 Q240,248 310,285 Q385,235 465,278 Q530,250 610,285 Q690,240 770,275 Q850,255 925,288 Q1015,230 1105,272 Q1170,245 1220,265 L1235,165 Q1195,148 1165,165 Q1202,130 1242,145 Q1235,105 1265,115 Q1278,138 1264,158 Q1305,132 1340,155 Q1298,168 1268,176 L1275,278 Q1355,238 1440,272 L1440,360 Z" />
+    </svg>
+
+    <!-- Delicate top-right hanging tropical fern/frond accent -->
+    <svg class="absolute -top-6 -right-8 w-[340px] h-[260px] opacity-[0.16]" viewBox="0 0 340 260" fill="none" aria-hidden="true">
+      <path d="M330,10 C260,35 200,82 130,175" stroke="#2c482c" stroke-width="3" stroke-linecap="round" />
+      <path d="M295,24 C272,5 245,12 238,26 C258,28 278,34 295,24 Z" fill="#2c482c" />
+      <path d="M262,48 C236,30 205,40 198,58 C222,58 244,62 262,48 Z" fill="#2c482c" />
+      <path d="M225,80 C196,65 168,78 162,98 C186,96 208,96 225,80 Z" fill="#2c482c" />
+      <path d="M188,118 C160,106 135,122 132,142 C155,136 174,132 188,118 Z" fill="#2c482c" />
+      <path d="M275,38 C295,62 290,90 274,104 C272,82 268,58 275,38 Z" fill="#2c482c" />
+      <path d="M238,68 C258,95 250,126 232,140 C232,116 229,90 238,68 Z" fill="#2c482c" />
+      <path d="M200,104 C216,132 206,160 188,172 C190,148 190,124 200,104 Z" fill="#2c482c" />
+    </svg>
+  </div>
+
+  <!-- Full-Viewport 3D Canvas Container -->
+  <div id="viewport-wrapper" class="fixed inset-0 z-0">
+    <canvas id="three-canvas" class="w-full h-full block cursor-grab active:cursor-grabbing"></canvas>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="absolute inset-0 flex items-center justify-center bg-[#b1c496]/80 backdrop-blur-sm z-30 transition-opacity duration-500">
+      <div class="bg-white/90 border border-forest-900/10 rounded-2xl px-6 py-5 shadow-lg flex items-center gap-4">
+        <div class="w-6 h-6 rounded-full border-2 border-forest-700/25 border-t-forest-800 animate-spin"></div>
+        <div>
+          <p id="loading-title" class="text-sm font-semibold text-forest-950">กำลังโหลดโมเดล 3 มิติ...</p>
+          <p id="loading-sub" class="text-xs text-forest-700/80">wreathed-hornbill.glb</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- SVG Leader Lines Layer (3D-to-2D Projected Callout Connectors) -->
+    <svg id="leader-lines-svg" class="absolute inset-0 w-full h-full pointer-events-none z-10"></svg>
+
+    <!-- Projected Callout Pins & Info Cards Layer -->
+    <div id="annotations-layer" class="absolute inset-0 pointer-events-none z-20 transition-opacity duration-300"></div>
+  </div>
+
+  <!-- Left Information Panel (Editorial Nature Guide) -->
+  <aside id="info-panel" class="fixed top-4 left-4 bottom-4 z-30 w-[345px] max-w-[calc(100vw-2rem)] flex flex-col pointer-events-auto">
+    <div class="panel-card h-full overflow-y-auto rounded-[22px] bg-[#fafcf7]/88 backdrop-blur-md border border-white/75 shadow-[0_18px_45px_rgba(25,44,28,0.14)] px-5 py-5 flex flex-col gap-4">
+      <!-- Top Row: Eyebrow + Language Switch -->
+      <div class="flex items-center justify-between gap-2">
+        <span id="ui-eyebrow" class="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.12em] uppercase text-forest-700">
+          <span class="w-1.5 h-1.5 rounded-full bg-forest-600"></span>
+          วงศ์นกเงือก · คู่มือจำแนกชนิด
+        </span>
+
+        <!-- Language Switch: ไทย / EN -->
+        <div class="inline-flex items-center rounded-full bg-forest-950/[0.07] p-0.5 border border-forest-950/[0.06]" role="group" aria-label="Language Switch">
+          <button id="lang-th" type="button" class="toggle-pill px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all bg-forest-900 text-white shadow-sm">ไทย</button>
+          <button id="lang-en" type="button" class="toggle-pill px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all text-forest-800/80 hover:text-forest-950">EN</button>
+        </div>
+      </div>
+
+      <!-- Title Block -->
+      <header class="space-y-1">
+        <h1 id="ui-title" class="text-[26px] leading-[1.18] font-bold tracking-tight text-forest-950">นกเงือกกรามช้าง</h1>
+        <p id="ui-subtitle" class="font-serif italic text-[15px] text-forest-800/85">
+          Wreathed hornbill <span class="not-italic text-forest-700/50 mx-1">·</span> <span>Rhyticeros undulatus</span>
+        </p>
+        <div class="pt-1.5">
+          <p id="ui-tagline" class="inline-flex items-center gap-1.5 text-[13px] font-medium text-forest-900 bg-sage-200/75 border border-forest-700/15 px-3 py-1 rounded-full">
+            ปากมีรอยหยัก ถุงใต้คอคาดดำ
+          </p>
+        </div>
+      </header>
+
+      <!-- Gender Switch + Dimorphism Detail -->
+      <section class="rounded-2xl bg-white/80 border border-forest-900/[0.08] p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span id="ui-gender-label" class="text-[11px] font-semibold uppercase tracking-wider text-forest-700/90">เพศและลักษณะเด่น</span>
+          <div class="inline-flex items-center rounded-full bg-forest-950/[0.06] p-0.5" role="group" aria-label="Gender Switch">
+            <button id="gender-male" type="button" class="gender-btn flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full transition-all bg-forest-900 text-white shadow-sm">
+              <span class="w-2 h-2 rounded-full bg-amber-400 ring-1 ring-black/15"></span>
+              <span id="ui-male-label">ตัวผู้</span>
+            </button>
+            <button id="gender-female" type="button" class="gender-btn flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full transition-all text-forest-800/80 hover:text-forest-950">
+              <span class="w-2 h-2 rounded-full bg-sky-400 ring-1 ring-black/15"></span>
+              <span id="ui-female-label">ตัวเมีย</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Throat pouch visual swatch + description -->
+        <div class="flex items-start gap-2.5 pt-0.5">
+          <div id="pouch-swatch" class="shrink-0 mt-0.5 w-8 h-8 rounded-xl border border-black/10 shadow-inner relative overflow-hidden bg-gradient-to-b from-amber-300 to-amber-400">
+            <div class="absolute inset-x-0 top-[54%] h-[5px] bg-neutral-900/90 -rotate-6"></div>
+          </div>
+          <p id="ui-gender-desc" class="text-[12.5px] leading-relaxed text-forest-900/90">
+            ถุงใต้คอสีเหลืองสดคาดแถบดำ ลำคอสีขาว กระหม่อมและท้ายทอยสีน้ำตาลแดง
+          </p>
+        </div>
+      </section>
+
+      <!-- IUCN Status Bar -->
+      <section class="rounded-2xl bg-white/80 border border-forest-900/[0.08] p-3.5 space-y-2">
+        <div class="flex items-center justify-between">
+          <span id="ui-iucn-label" class="text-[11px] font-semibold uppercase tracking-wider text-forest-700/90">สถานะการอนุรักษ์ (IUCN)</span>
+          <span id="ui-iucn-badge" class="text-[11px] font-semibold text-amber-800 bg-amber-100 border border-amber-300/70 px-2 py-0.5 rounded-full">มีแนวโน้มใกล้สูญพันธุ์</span>
+        </div>
+        <div class="grid grid-cols-5 gap-1.5 pt-0.5" aria-label="IUCN Red List Scale">
+          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">LC</div>
+          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">NT</div>
+          <div class="iucn-step active text-center py-1.5 rounded-lg text-[12px] font-bold bg-amber-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)] ring-2 ring-amber-300/80">VU</div>
+          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">EN</div>
+          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">CR</div>
+        </div>
+      </section>
+
+      <!-- Size Comparison Bar (100-117 cm vs 120 cm child) -->
+      <section class="rounded-2xl bg-white/80 border border-forest-900/[0.08] p-3.5 space-y-2">
+        <div class="flex items-baseline justify-between">
+          <span id="ui-size-label" class="text-[11px] font-semibold uppercase tracking-wider text-forest-700/90">ความยาวลำตัว</span>
+          <span id="ui-size-value" class="text-sm font-bold text-forest-950">100–117 ซม.</span>
+        </div>
+
+        <!-- Visual scale (0 to 130 cm) -->
+        <div class="relative pt-1 pb-5">
+          <div class="h-2.5 w-full rounded-full bg-forest-950/[0.08] relative overflow-hidden">
+            <!-- Base body length up to 100 cm (76.9% of 130) -->
+            <div class="absolute inset-y-0 left-0 rounded-l-full bg-forest-600/40" style="width: 76.9%;"></div>
+            <!-- Highlighted range 100-117 cm (76.9% to 90.0%) -->
+            <div class="absolute inset-y-0 rounded-r-full bg-forest-800" style="left: 76.9%; width: 13.1%;"></div>
+          </div>
+
+          <!-- 120 cm Child Reference Marker (92.3% of 130) -->
+          <div class="absolute top-0 bottom-0 flex flex-col items-end" style="left: 92.3%; transform: translateX(-100%);">
+            <div class="w-[2px] h-4 bg-amber-600 rounded-full translate-x-[1px]"></div>
+            <div class="mt-0.5 flex items-center gap-1 whitespace-nowrap text-[10.5px] font-medium text-forest-800/85">
+              <svg class="w-3 h-3 text-amber-700 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="2.5"></circle>
+                <path d="M9.5 9.5a2 2 0 0 1 2-1.5h1a2 2 0 0 1 2 1.5l1.2 4.2a1 1 0 0 1-1.9.6L13.2 12v8a1 1 0 0 1-2 0v-4h-.4v4a1 1 0 0 1-2 0v-8l-.6 2.3a1 1 0 1 1-1.9-.6l1.2-4.2Z"></path>
+              </svg>
+              <span id="ui-child-marker">เด็ก 120 ซม.</span>
+            </div>
+          </div>
+          <span class="absolute left-0 bottom-0 text-[10px] text-forest-700/60">0</span>
+        </div>
+      </section>
+
+      <!-- Habitat in Thailand + Collapsible Did You Know -->
+      <section class="rounded-2xl bg-white/80 border border-forest-900/[0.08] p-3.5 space-y-3">
+        <div class="flex items-start gap-2.5">
+          <div class="w-7 h-7 rounded-lg bg-sage-200/80 text-forest-800 flex items-center justify-center shrink-0 mt-0.5">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+              <path d="M12 8v8" />
+              <path d="M8.5 11.5 12 8l3.5 3.5" />
+            </svg>
+          </div>
+          <div>
+            <p id="ui-habitat-label" class="text-[11px] font-semibold uppercase tracking-wider text-forest-700/90">ถิ่นอาศัยในไทย</p>
+            <p id="ui-habitat-value" class="text-[13px] font-medium text-forest-950 mt-0.5">ป่าดิบทั่วประเทศ พบมากที่เขาใหญ่</p>
+          </div>
+        </div>
+
+        <!-- Collapsible "รู้หรือไม่" (Did you know?) -->
+        <div class="border-t border-forest-900/[0.08] pt-2.5">
+          <button id="dyk-toggle" type="button" aria-expanded="false" class="w-full flex items-center justify-between gap-2 text-left group">
+            <span class="flex items-center gap-2 text-[12.5px] font-semibold text-forest-900 group-hover:text-forest-700 transition-colors">
+              <span class="w-5 h-5 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center text-[11px] font-bold">?</span>
+              <span id="ui-dyk-title">รู้หรือไม่?</span>
+            </span>
+            <svg id="dyk-chevron" class="w-4 h-4 text-forest-700 transition-transform duration-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div id="dyk-content" class="dyk-collapse overflow-hidden transition-all duration-300 max-h-0 opacity-0">
+            <p id="ui-dyk-body" class="pt-2 text-[12px] leading-relaxed text-forest-900/85">
+              นกเงือกกรามช้างได้ฉายาว่า “นักปลูกป่า” เพราะกินผลไม้ป่าเป็นหลักและบินได้ไกลหลายสิบกิโลเมตร ช่วยกระจายเมล็ดพันธุ์ไม้ใหญ่ให้ป่าดิบชื้น อีกทั้งยังมีพฤติกรรมรักเดียวใจเดียว โดยตัวเมียจะปิดปากโพรงรังด้วยดินและมูลเพื่อฟักไข่ ขณะที่ตัวผู้คอยหาอาหารมาป้อนตลอดฤดูทำรัง
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Subtle Interaction Hint Footer -->
+      <p id="ui-hint" class="mt-auto pt-1 text-[11px] text-forest-800/65 text-center">
+        ลากเพื่อหมุนโมเดล · เลื่อนเพื่อซูม · คลิกหมุด 1–4 เพื่อดูจุดสำคัญ
+      </p>
+    </div>
+  </aside>
+
+  <!-- Mobile Info Panel Toggle Button (visible on small screens) -->
+  <button id="mobile-panel-toggle" type="button" class="hidden fixed top-4 left-4 z-40 px-3.5 py-2 rounded-full bg-forest-900 text-white text-xs font-semibold shadow-lg items-center gap-2">
+    <span>ข้อมูลชนิด</span>
+  </button>
+
+  <!-- Bottom-Right Control Toolbar -->
+  <div id="control-toolbar" class="fixed bottom-5 right-5 z-30 flex items-center gap-2 pointer-events-auto">
+    <button id="btn-zoom-out" type="button" class="toolbar-btn" title="ซูมออก (Zoom Out)" aria-label="Zoom Out">
+      <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
+    <button id="btn-zoom-in" type="button" class="toolbar-btn" title="ซูมเข้า (Zoom In)" aria-label="Zoom In">
+      <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
+    <button id="btn-reset" type="button" class="toolbar-btn" title="รีเซ็ตมุมกล้อง (Reset Camera)" aria-label="Reset Camera">
+      <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+        <path d="M3 3v5h5"></path>
+      </svg>
+    </button>
+    <button id="btn-annotations" type="button" class="toolbar-btn active" title="แสดง/ซ่อนคำอธิบาย (Toggle Annotations)" aria-label="Toggle Annotations" aria-pressed="true">
+      <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+      </svg>
+    </button>
+    <button id="btn-fullscreen" type="button" class="toolbar-btn" title="เต็มหน้าจอ (Fullscreen)" aria-label="Fullscreen">
+      <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 3 21 3 21 9"></polyline>
+        <polyline points="9 21 3 21 3 15"></polyline>
+        <line x1="21" y1="3" x2="14" y2="10"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+    </button>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
