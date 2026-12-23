@@ -164,6 +164,58 @@ body {
   pointer-events: none !important;
 }
 
+/* Pet / Scratch Mode Cursor & Floating Particles */
+#three-canvas.pet-hover {
+  cursor: pointer;
+}
+
+#three-canvas.pet-rubbing {
+  cursor: grabbing;
+}
+
+.toolbar-btn.pet-active {
+  background-color: #d97706;
+  color: #ffffff;
+  box-shadow: 0 0 0 2.5px rgba(254, 243, 199, 0.9), 0 10px 24px rgba(217, 119, 6, 0.38);
+}
+
+.pet-particle {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  font-size: 16px;
+  line-height: 1;
+  will-change: transform, opacity;
+  animation: pet-float-up 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  filter: drop-shadow(0 2px 6px rgba(22, 38, 25, 0.18));
+}
+
+@keyframes pet-float-up {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--dx) * 0.25), calc(-50% - 14px)) scale(1.12) rotate(var(--rot));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% - 62px)) scale(0.85) rotate(calc(var(--rot) * 2.2));
+  }
+}
+
+/* In Pet Mode, let pointer events pass straight through the 4 pins onto the bird mesh */
+#annotations-layer.pet-mode-active .callout-pin {
+  pointer-events: none;
+  opacity: 0.42 !important;
+}
+
+#pet-status-pill.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
 /* Responsive behavior for narrow screens */
 @media (max-width: 900px) {
   #info-panel {

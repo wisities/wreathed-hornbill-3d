@@ -13,6 +13,7 @@ const state = {
   gender: 'male', // 'male' | 'female'
   annotationsVisible: true,
   motionEnabled: true,
+  petMode: false,
   activeCalloutId: null,
   dykOpen: false,
 };
@@ -24,6 +25,10 @@ const canvas = document.getElementById('three-canvas');
 const loadingOverlay = document.getElementById('loading-overlay');
 const leaderSvg = document.getElementById('leader-lines-svg');
 const annotationsLayer = document.getElementById('annotations-layer');
+const petParticlesLayer = document.getElementById('pet-particles-layer');
+const petStatusPill = document.getElementById('pet-status-pill');
+const petStatusEmoji = document.getElementById('pet-status-emoji');
+const petStatusText = document.getElementById('pet-status-text');
 
 const ui = {
   eyebrow: document.getElementById('ui-eyebrow'),
@@ -56,6 +61,7 @@ const ui = {
   btnZoomOut: document.getElementById('btn-zoom-out'),
   btnZoomIn: document.getElementById('btn-zoom-in'),
   btnReset: document.getElementById('btn-reset'),
+  btnPet: document.getElementById('btn-pet'),
   btnMotion: document.getElementById('btn-motion'),
   iconMotionPause: document.getElementById('icon-motion-pause'),
   iconMotionPlay: document.getElementById('icon-motion-play'),
@@ -232,7 +238,7 @@ let loadedBirdRoot = null;
 let birdScale = 1.188;
 let birdOffsetY = 0.16;
 
-// Shared uniforms driving real-time organic avian animation (head turns, breathing, tail bob)
+// Shared uniforms driving real-time organic avian animation + interactive pet/scratch reactions
 const motionUniforms = {
   uHeadYaw: { value: 0 },
   uHeadPitch: { value: 0 },
@@ -241,6 +247,8 @@ const motionUniforms = {
   uTailPitch: { value: 0 },
   uTailSway: { value: 0 },
   uBodyShift: { value: 0 },
+  uFluff: { value: 0 },       // Happy feather puff & micro-shiver when petted
+  uFluffTime: { value: 0 },   // High-frequency shimmer phase for feather ruffle
 };
 
 /**
@@ -259,6 +267,8 @@ function attachBirdMotionShader(material) {
     shader.uniforms.uTailPitch = motionUniforms.uTailPitch;
     shader.uniforms.uTailSway = motionUniforms.uTailSway;
     shader.uniforms.uBodyShift = motionUniforms.uBodyShift;
+    shader.uniforms.uFluff = motionUniforms.uFluff;
+    shader.uniforms.uFluffTime = motionUniforms.uFluffTime;
 
     shader.vertexShader =
       `
@@ -269,6 +279,8 @@ function attachBirdMotionShader(material) {
       uniform float uTailPitch;
       uniform float uTailSway;
       uniform float uBodyShift;
+      uniform float uFluff;
+      uniform float uFluffTime;
 
       mat3 rotX(float a) {
         float c = cos(a), s = sin(a);
@@ -294,11 +306,12 @@ function attachBirdMotionShader(material) {
       transformed.x += uBodyShift * 0.022 * upperMask;
       transformed.y += abs(uBodyShift) * 0.012 * upperMask;
 
-      // 2. Rhythmic chest breathing expansion
+      // 2. Rhythmic chest breathing expansion + happy feather fluff when petted/scratched
       float breathMask = smoothstep(-0.24, 0.05, transformed.y)
         * (1.0 - smoothstep(0.24, 0.52, transformed.y))
         * smoothstep(-0.35, 0.06, transformed.z);
-      transformed.xz *= (1.0 + uBreath * 0.038 * breathMask);
+      float fluffWave = sin(uFluffTime * 26.0 + transformed.y * 12.0) * 0.012 * uFluff;
+      transformed.xz *= (1.0 + uBreath * 0.038 * breathMask + uFluff * 0.055 * breathMask + fluffWave * upperMask);
       transformed.y += uBreath * 0.014 * upperMask;
 
       // 3. Alert avian head look-around (yaw, pitch, tilt) pivoted at base of neck
@@ -697,9 +710,14 @@ function renderTextContent() {
   ui.btnZoomOut.title = t.tooltips.zoomOut;
   ui.btnZoomIn.title = t.tooltips.zoomIn;
   ui.btnReset.title = t.tooltips.reset;
+  ui.btnPet.title = t.tooltips.pet;
   ui.btnMotion.title = t.tooltips.motion;
   ui.btnAnnotations.title = t.tooltips.annotations;
   ui.btnFullscreen.title = t.tooltips.fullscreen;
+
+  if (state.petMode) {
+    petStatusText.textContent = t.pet.modeActive;
+  }
 
   // Update 4 callout card texts
   t.callouts.forEach((c) => {
@@ -798,10 +816,251 @@ ui.dykToggle.addEventListener('click', () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Interactive Petting & Scratching System (Raycaster + Particles + Audio Coo)
+// ---------------------------------------------------------------------------
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+
+const petState = {
+  isRubbing: false,
+  isHoveringBird: false,
+  pointerDownPos: { x: 0, y: 0 },
+  lastRubPos: { x: 0, y: 0 },
+  lastParticleTime: 0,
+  lastSoundTime: 0,
+  toastTimer: null,
+  // Target additive offsets driven by scratching/petting (smoothly decay back to 0)
+  energy: 0,
+  zone: null, // 'head' | 'throat' | 'belly' | 'tail'
+  addYaw: 0,
+  addPitch: 0,
+  addRoll: 0,
+  addTailWag: 0,
+  fluff: 0,
+};
+
+let audioCtx = null;
+
+/**
+ * Plays a soft, warm, organic hornbill happy chirp/coo via Web Audio API.
+ */
+function playHappyChirp(zone) {
+  const now = performance.now();
+  if (now - petState.lastSoundTime < 900) return;
+  petState.lastSoundTime = now;
+
+  try {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+    const t0 = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+
+    const baseFreq = zone === 'tail' ? 540 : zone === 'head' ? 430 : 370;
+    osc.frequency.setValueAtTime(baseFreq, t0);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.28, t0 + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.92, t0 + 0.22);
+
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(0.045, t0 + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.25);
+  } catch {
+    // Ignore audio errors if blocked by browser policy
+  }
+}
+
+function spawnPetParticle(clientX, clientY, zone) {
+  const now = performance.now();
+  if (now - petState.lastParticleTime < 75) return;
+  petState.lastParticleTime = now;
+
+  const symbolsByZone = {
+    head: ['✨', '💛', '🪶'],
+    throat: ['💛', '✨', '🎵'],
+    belly: ['🪶', '✨', '💚'],
+    tail: ['🪶', '✨', '❗'],
+  };
+  const pool = symbolsByZone[zone] || ['✨', '💛', '🪶'];
+  const el = document.createElement('span');
+  el.className = 'pet-particle';
+  el.textContent = pool[Math.floor(Math.random() * pool.length)];
+  const dx = (Math.random() - 0.5) * 48;
+  const rot = (Math.random() - 0.5) * 34;
+  el.style.left = `${clientX + (Math.random() - 0.5) * 14}px`;
+  el.style.top = `${clientY + (Math.random() - 0.5) * 14}px`;
+  el.style.setProperty('--dx', `${dx.toFixed(1)}px`);
+  el.style.setProperty('--rot', `${rot.toFixed(1)}deg`);
+
+  petParticlesLayer.appendChild(el);
+  setTimeout(() => el.remove(), 980);
+}
+
+function showPetToast(zone, durationMs = 2000) {
+  const t = CONTENT[state.lang].pet;
+  const emojiMap = { head: '💛', throat: '✨', belly: '🪶', tail: '🎵' };
+  petStatusEmoji.textContent = zone ? emojiMap[zone] : '✋';
+  petStatusText.textContent = zone ? t[zone] : t.modeActive;
+  petStatusPill.classList.add('visible');
+
+  clearTimeout(petState.toastTimer);
+  if (!state.petMode) {
+    petState.toastTimer = setTimeout(() => {
+      petStatusPill.classList.remove('visible');
+    }, durationMs);
+  } else if (zone) {
+    petState.toastTimer = setTimeout(() => {
+      if (state.petMode) {
+        petStatusEmoji.textContent = '✋';
+        petStatusText.textContent = CONTENT[state.lang].pet.modeActive;
+      }
+    }, durationMs);
+  }
+}
+
+function classifyBirdZone(worldPoint) {
+  const localPt = specimenGroup.worldToLocal(worldPoint.clone());
+  if (localPt.z < -0.42) return 'tail';
+  if (localPt.y > 0.94) return 'head';
+  if (localPt.y > 0.62 && localPt.z > 0.14) return 'throat';
+  return 'belly';
+}
+
+function hitTestBird(clientX, clientY) {
+  if (!loadedBirdRoot) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObject(loadedBirdRoot, true);
+  return hits.length > 0 ? hits[0] : null;
+}
+
+function triggerPetReaction(hit, clientX, clientY, intensity = 1.0) {
+  const zone = classifyBirdZone(hit.point);
+  petState.zone = zone;
+  petState.energy = Math.min(1.0, petState.energy + 0.42 * intensity);
+  petState.fluff = Math.min(1.0, petState.fluff + 0.55 * intensity);
+
+  if (zone === 'head') {
+    // Lean head affectionately & tilt into the scratch
+    petState.addRoll = 0.24;
+    petState.addPitch = -0.14;
+    petState.addYaw = 0.12;
+  } else if (zone === 'throat') {
+    // Lift chin happily for throat pouch scratches
+    petState.addPitch = -0.22;
+    petState.addRoll = -0.14;
+    petState.addYaw = 0.06;
+  } else if (zone === 'belly') {
+    // Happy feather fluff + gentle nod
+    petState.addPitch = 0.1;
+    petState.addRoll = 0.1;
+    petState.addTailWag = 0.14;
+  } else if (zone === 'tail') {
+    // Playful tail wag & surprised glance back
+    petState.addYaw = -0.34;
+    petState.addTailWag = 0.28;
+    petState.addPitch = 0.08;
+  }
+
+  spawnPetParticle(clientX, clientY, zone);
+  playHappyChirp(zone);
+  showPetToast(zone, 1800);
+}
+
+function setPetMode(enabled) {
+  state.petMode = enabled;
+  ui.btnPet.classList.toggle('pet-active', enabled);
+  ui.btnPet.setAttribute('aria-pressed', String(enabled));
+  annotationsLayer.classList.toggle('pet-mode-active', enabled);
+  if (enabled) {
+    showPetToast(null);
+  } else {
+    petState.isRubbing = false;
+    controls.enabled = true;
+    canvas.classList.remove('pet-rubbing', 'pet-hover');
+    petStatusPill.classList.remove('visible');
+  }
+}
+
+// Canvas pointer events for continuous rubbing (in Pet Mode or Shift+Drag) and tap-to-pet (always on!)
+canvas.addEventListener('pointerdown', (e) => {
+  petState.pointerDownPos = { x: e.clientX, y: e.clientY };
+  petState.lastRubPos = { x: e.clientX, y: e.clientY };
+
+  if (state.petMode || e.shiftKey) {
+    const hit = hitTestBird(e.clientX, e.clientY);
+    if (hit) {
+      petState.isRubbing = true;
+      controls.enabled = false;
+      canvas.classList.add('pet-rubbing');
+      triggerPetReaction(hit, e.clientX, e.clientY, 0.9);
+    }
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (petState.isRubbing) {
+    const dx = e.clientX - petState.lastRubPos.x;
+    const dy = e.clientY - petState.lastRubPos.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 6) {
+      const hit = hitTestBird(e.clientX, e.clientY);
+      if (hit) {
+        triggerPetReaction(hit, e.clientX, e.clientY, Math.min(1.2, dist / 18));
+        petState.lastRubPos = { x: e.clientX, y: e.clientY };
+      }
+    }
+    return;
+  }
+
+  // Hover cursor hint in Pet Mode
+  if (state.petMode) {
+    const hit = hitTestBird(e.clientX, e.clientY);
+    petState.isHoveringBird = Boolean(hit);
+    canvas.classList.toggle('pet-hover', petState.isHoveringBird);
+  }
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (petState.isRubbing) {
+    petState.isRubbing = false;
+    controls.enabled = true;
+    canvas.classList.remove('pet-rubbing');
+    return;
+  }
+
+  // Even in normal orbit mode, a quick tap/click directly on the bird gives a friendly pet!
+  const moveDist = Math.hypot(
+    e.clientX - petState.pointerDownPos.x,
+    e.clientY - petState.pointerDownPos.y
+  );
+  if (e.target === canvas && moveDist < 6) {
+    const hit = hitTestBird(e.clientX, e.clientY);
+    if (hit) {
+      triggerPetReaction(hit, e.clientX, e.clientY, 1.0);
+    }
+  }
+});
+
 // Bottom-right toolbar controls
 ui.btnZoomOut.addEventListener('click', () => zoomCamera(1.22));
 ui.btnZoomIn.addEventListener('click', () => zoomCamera(0.8));
 ui.btnReset.addEventListener('click', () => resetCamera());
+ui.btnPet.addEventListener('click', () => setPetMode(!state.petMode));
 
 ui.btnMotion.addEventListener('click', () => {
   state.motionEnabled = !state.motionEnabled;
@@ -907,13 +1166,55 @@ function animate() {
     const tailSway = Math.cos(motionTime * 0.95) * 0.045;
     const bodyShift = Math.sin(motionTime * 0.65) * 0.55;
 
-    motionUniforms.uHeadYaw.value = THREE.MathUtils.lerp(motionUniforms.uHeadYaw.value, head.yaw * targetBlend, lerpRate);
-    motionUniforms.uHeadPitch.value = THREE.MathUtils.lerp(motionUniforms.uHeadPitch.value, head.pitch * targetBlend, lerpRate);
-    motionUniforms.uHeadRoll.value = THREE.MathUtils.lerp(motionUniforms.uHeadRoll.value, head.roll * targetBlend, lerpRate);
-    motionUniforms.uBreath.value = THREE.MathUtils.lerp(motionUniforms.uBreath.value, breath * targetBlend, lerpRate);
-    motionUniforms.uTailPitch.value = THREE.MathUtils.lerp(motionUniforms.uTailPitch.value, tailPitch * targetBlend, lerpRate);
-    motionUniforms.uTailSway.value = THREE.MathUtils.lerp(motionUniforms.uTailSway.value, tailSway * targetBlend, lerpRate);
-    motionUniforms.uBodyShift.value = THREE.MathUtils.lerp(motionUniforms.uBodyShift.value, bodyShift * targetBlend, lerpRate);
+    // Smoothly decay interactive pet/scratch reaction offsets
+    const petDecay = Math.exp(-delta * 2.4);
+    petState.energy *= petDecay;
+    petState.fluff *= Math.exp(-delta * 3.0);
+    petState.addYaw *= petDecay;
+    petState.addPitch *= petDecay;
+    petState.addRoll *= petDecay;
+    petState.addTailWag *= petDecay;
+
+    const happyTailWag = Math.sin(performance.now() * 0.022) * petState.addTailWag;
+    const happyHeadBob = Math.sin(performance.now() * 0.014) * 0.055 * petState.energy;
+
+    motionUniforms.uHeadYaw.value = THREE.MathUtils.lerp(
+      motionUniforms.uHeadYaw.value,
+      head.yaw * targetBlend + petState.addYaw,
+      lerpRate
+    );
+    motionUniforms.uHeadPitch.value = THREE.MathUtils.lerp(
+      motionUniforms.uHeadPitch.value,
+      head.pitch * targetBlend + petState.addPitch + happyHeadBob,
+      lerpRate
+    );
+    motionUniforms.uHeadRoll.value = THREE.MathUtils.lerp(
+      motionUniforms.uHeadRoll.value,
+      head.roll * targetBlend + petState.addRoll,
+      lerpRate
+    );
+    motionUniforms.uBreath.value = THREE.MathUtils.lerp(
+      motionUniforms.uBreath.value,
+      breath * targetBlend + petState.energy * 0.55,
+      lerpRate
+    );
+    motionUniforms.uTailPitch.value = THREE.MathUtils.lerp(
+      motionUniforms.uTailPitch.value,
+      tailPitch * targetBlend + happyTailWag * 0.7,
+      lerpRate
+    );
+    motionUniforms.uTailSway.value = THREE.MathUtils.lerp(
+      motionUniforms.uTailSway.value,
+      tailSway * targetBlend + happyTailWag,
+      lerpRate
+    );
+    motionUniforms.uBodyShift.value = THREE.MathUtils.lerp(
+      motionUniforms.uBodyShift.value,
+      bodyShift * targetBlend,
+      lerpRate
+    );
+    motionUniforms.uFluff.value = petState.fluff;
+    motionUniforms.uFluffTime.value = performance.now() * 0.001;
 
     // Sync the 4 3D callout anchors & throat pouch ring with the moving head/tail
     CALLOUT_ANCHORS.forEach((cfg) => {

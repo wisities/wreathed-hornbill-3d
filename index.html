@@ -87,6 +87,17 @@
 
     <!-- Projected Callout Pins & Info Cards Layer -->
     <div id="annotations-layer" class="absolute inset-0 pointer-events-none z-20 transition-opacity duration-300"></div>
+
+    <!-- Pet / Scratch Particle Effects Layer -->
+    <div id="pet-particles-layer" class="absolute inset-0 pointer-events-none z-25 overflow-hidden"></div>
+
+    <!-- Subtle Floating Pet Reaction Toast / Mode Pill (Top-Center of 3D Viewport) -->
+    <div id="pet-status-pill" class="fixed top-5 left-1/2 -translate-x-1/2 md:left-[calc(50%+170px)] z-30 pointer-events-none opacity-0 translate-y-[-6px] transition-all duration-300">
+      <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-forest-950/88 text-white text-xs font-medium shadow-lg backdrop-blur-md border border-white/15">
+        <span id="pet-status-emoji" class="text-sm">🪶</span>
+        <span id="pet-status-text">โหมดลูบ/เกานก · ลากถูบนตัวนกได้เลย</span>
+      </div>
+    </div>
   </div>
 
   <!-- Left Information Panel (Editorial Nature Guide) -->
@@ -256,6 +267,14 @@
       <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
         <path d="M3 3v5h5"></path>
+      </svg>
+    </button>
+    <button id="btn-pet" type="button" class="toolbar-btn" title="โหมดลูบ/เกานก (Pet & Scratch Mode)" aria-label="Toggle Pet Mode" aria-pressed="false">
+      <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"></path>
+        <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"></path>
+        <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"></path>
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path>
       </svg>
     </button>
     <button id="btn-motion" type="button" class="toolbar-btn active" title="เปิด/หยุดการเคลื่อนไหว (Toggle Motion)" aria-label="Toggle Motion" aria-pressed="true">
