@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONTENT } from './data/content.js';
 import { createMossyBranch } from './scene/branch.js';
 import { hornbillVoice } from './audio/hornbillVoice.js';
+import {
+  createRainforestEnvironment,
+  createFeatherDetailBumpTexture,
+  createForestDustMotes,
+} from './scene/environment.js';
 
 // ---------------------------------------------------------------------------
 // Application State
@@ -91,15 +95,13 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-// Crisp PBR reflections via RoomEnvironment + PMREMGenerator
-const pmremGenerator = new THREE.PMREMGenerator(renderer);
-const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-scene.environment = envRT.texture;
-scene.environmentIntensity = 0.72;
+// Photorealistic Tropical Rainforest Canopy IBL reflections
+scene.environment = createRainforestEnvironment(renderer);
+scene.environmentIntensity = 0.92;
 
 // Camera (slightly angled 3/4 editorial profile showing bill, casque, throat & tail)
 const camera = new THREE.PerspectiveCamera(
@@ -132,27 +134,38 @@ controls.maxPolarAngle = Math.PI * 0.78;
 controls.minPolarAngle = Math.PI * 0.14;
 controls.enablePan = false;
 
-// Realistic natural daylight lighting
-const hemiLight = new THREE.HemisphereLight(0xf6faee, 0x3b4f34, 1.15);
+// Natural sunlit rainforest lighting rig (warm canopy sun + cool sky fill + silhouette rim)
+const hemiLight = new THREE.HemisphereLight(0xf6fae8, 0x2c3f24, 1.05);
 hemiLight.position.set(0, 6, 0);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xfff9ea, 2.05);
-keyLight.position.set(3.8, 5.4, 3.6);
+const keyLight = new THREE.DirectionalLight(0xfff1d4, 2.55);
+keyLight.position.set(3.6, 5.2, 3.2);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(1024, 1024);
+keyLight.shadow.mapSize.set(2048, 2048);
 keyLight.shadow.camera.near = 0.5;
-keyLight.shadow.camera.far = 15;
-keyLight.shadow.camera.left = -3;
-keyLight.shadow.camera.right = 3;
-keyLight.shadow.camera.top = 3;
-keyLight.shadow.camera.bottom = -3;
-keyLight.shadow.bias = -0.0005;
+keyLight.shadow.camera.far = 14;
+keyLight.shadow.camera.left = -2.2;
+keyLight.shadow.camera.right = 2.2;
+keyLight.shadow.camera.top = 2.2;
+keyLight.shadow.camera.bottom = -2.2;
+keyLight.shadow.bias = -0.00035;
+keyLight.shadow.normalBias = 0.015;
 scene.add(keyLight);
 
-const rimLight = new THREE.DirectionalLight(0xd9ecd0, 0.9);
-rimLight.position.set(-4.2, 2.4, -3.0);
+// Soft cool sky bounce fill from opposite side to reveal detail in dark plumage
+const fillLight = new THREE.DirectionalLight(0xcbe2f0, 0.72);
+fillLight.position.set(-3.2, 1.6, 2.8);
+scene.add(fillLight);
+
+// Warm sunlit canopy rim light to carve out the black feather silhouette
+const rimLight = new THREE.DirectionalLight(0xe4f5c4, 1.45);
+rimLight.position.set(-3.6, 3.2, -3.4);
 scene.add(rimLight);
+
+// Subtle drifting sunlit rainforest dust/pollen motes
+const forestMotes = createForestDustMotes(46);
+scene.add(forestMotes);
 
 // Subtle throat-pouch accent light that reacts when switching Male (yellow) / Female (blue)
 const throatAccentLight = new THREE.PointLight(0xfbbf24, 0.85, 1.4, 1.8);
@@ -412,22 +425,42 @@ loader.load(
       -rawCenter.z * scale
     );
 
+    const featherBump = createFeatherDetailBumpTexture();
+
     model.traverse((child) => {
       if (child.isMesh) {
         child.castShadow = true;
         child.receiveShadow = true;
         if (child.material) {
-          const mats = Array.isArray(child.material)
+          const srcMats = Array.isArray(child.material)
             ? child.material
             : [child.material];
-          mats.forEach((m) => {
-            m.envMapIntensity = 0.85;
-            if (typeof m.roughness === 'number') {
-              m.roughness = Math.min(0.92, Math.max(0.35, m.roughness));
-            }
-            attachBirdMotionShader(m);
-            birdMaterials.push(m);
+          const upgraded = srcMats.map((src) => {
+            // Upgrade to MeshPhysicalMaterial for realistic iridescent feather sheen,
+            // glossy keratin clearcoat on beak/eye, and tactile micro-feather bump grain
+            const phys = new THREE.MeshPhysicalMaterial({
+              color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
+              map: src.map || null,
+              normalMap: src.normalMap || null,
+              roughnessMap: src.roughnessMap || null,
+              metalnessMap: src.metalnessMap || null,
+              aoMap: src.aoMap || null,
+              bumpMap: featherBump,
+              bumpScale: 0.014,
+              roughness: typeof src.roughness === 'number' ? Math.min(0.86, Math.max(0.32, src.roughness * 0.88)) : 0.62,
+              metalness: typeof src.metalness === 'number' ? Math.min(0.15, src.metalness) : 0.04,
+              envMapIntensity: 1.05,
+              sheen: 0.52,
+              sheenRoughness: 0.45,
+              sheenColor: new THREE.Color(0x4b6352),
+              clearcoat: 0.24,
+              clearcoatRoughness: 0.34,
+            });
+            attachBirdMotionShader(phys);
+            birdMaterials.push(phys);
+            return phys;
           });
+          child.material = Array.isArray(child.material) ? upgraded : upgraded[0];
         }
       }
     });
@@ -1220,6 +1253,18 @@ function animate() {
       lf.mesh.rotation.x = lf.baseRx + breeze;
       lf.mesh.rotation.z = lf.baseRz + breeze * 0.7;
     }
+  }
+
+  // Gentle sunlit forest pollen/dust motes floating in 3D space
+  if (forestMotes) {
+    const posAttr = forestMotes.geometry.attributes.position;
+    const { phases, baseY } = forestMotes.userData;
+    const tMote = performance.now() * 0.00055;
+    for (let i = 0; i < posAttr.count; i++) {
+      posAttr.setY(i, baseY[i] + Math.sin(tMote + phases[i]) * 0.14);
+    }
+    posAttr.needsUpdate = true;
+    forestMotes.rotation.y = tMote * 0.08;
   }
 
   // Keep throat pouch indicator ring facing camera with soft pulse
