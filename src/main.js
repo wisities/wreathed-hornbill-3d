@@ -12,6 +12,7 @@ const state = {
   lang: 'th',
   gender: 'male', // 'male' | 'female'
   annotationsVisible: true,
+  motionEnabled: true,
   activeCalloutId: null,
   dykOpen: false,
 };
@@ -55,6 +56,9 @@ const ui = {
   btnZoomOut: document.getElementById('btn-zoom-out'),
   btnZoomIn: document.getElementById('btn-zoom-in'),
   btnReset: document.getElementById('btn-reset'),
+  btnMotion: document.getElementById('btn-motion'),
+  iconMotionPause: document.getElementById('icon-motion-pause'),
+  iconMotionPlay: document.getElementById('icon-motion-play'),
   btnAnnotations: document.getElementById('btn-annotations'),
   btnFullscreen: document.getElementById('btn-fullscreen'),
   infoPanel: document.getElementById('info-panel'),
@@ -222,9 +226,147 @@ const throatRing = new THREE.Mesh(throatRingGeo, throatRingMat);
 throatRing.position.copy(CALLOUT_ANCHORS[0].localPos);
 specimenGroup.add(throatRing);
 
-// Track loaded bird materials for subtle gender tint feedback
+// Track loaded bird materials for subtle gender tint feedback & GPU lifelike motion shader
 const birdMaterials = [];
 let loadedBirdRoot = null;
+let birdScale = 1.188;
+let birdOffsetY = 0.16;
+
+// Shared uniforms driving real-time organic avian animation (head turns, breathing, tail bob)
+const motionUniforms = {
+  uHeadYaw: { value: 0 },
+  uHeadPitch: { value: 0 },
+  uHeadRoll: { value: 0 },
+  uBreath: { value: 0 },
+  uTailPitch: { value: 0 },
+  uTailSway: { value: 0 },
+  uBodyShift: { value: 0 },
+};
+
+/**
+ * Patches the bird's PBR material with smooth anatomical vertex-space animation:
+ * - Feet/claws stay 100% locked onto the mossy branch
+ * - Head, beak, casque & throat perform alert avian look-around turns, nods & tilts
+ * - Chest expands gently with breathing
+ * - Tail bobs and counterbalances naturally
+ */
+function attachBirdMotionShader(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uHeadYaw = motionUniforms.uHeadYaw;
+    shader.uniforms.uHeadPitch = motionUniforms.uHeadPitch;
+    shader.uniforms.uHeadRoll = motionUniforms.uHeadRoll;
+    shader.uniforms.uBreath = motionUniforms.uBreath;
+    shader.uniforms.uTailPitch = motionUniforms.uTailPitch;
+    shader.uniforms.uTailSway = motionUniforms.uTailSway;
+    shader.uniforms.uBodyShift = motionUniforms.uBodyShift;
+
+    shader.vertexShader =
+      `
+      uniform float uHeadYaw;
+      uniform float uHeadPitch;
+      uniform float uHeadRoll;
+      uniform float uBreath;
+      uniform float uTailPitch;
+      uniform float uTailSway;
+      uniform float uBodyShift;
+
+      mat3 rotX(float a) {
+        float c = cos(a), s = sin(a);
+        return mat3(1.0, 0.0, 0.0,  0.0, c, -s,  0.0, s, c);
+      }
+      mat3 rotY(float a) {
+        float c = cos(a), s = sin(a);
+        return mat3(c, 0.0, s,  0.0, 1.0, 0.0,  -s, 0.0, c);
+      }
+      mat3 rotZ(float a) {
+        float c = cos(a), s = sin(a);
+        return mat3(c, -s, 0.0,  s, c, 0.0,  0.0, 0.0, 1.0);
+      }
+      ` + shader.vertexShader;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+
+      // 1. Subtle perch weight shift above the locked claws (claws around y ≈ -0.40)
+      float upperMask = smoothstep(-0.34, 0.08, transformed.y);
+      transformed.x += uBodyShift * 0.022 * upperMask;
+      transformed.y += abs(uBodyShift) * 0.012 * upperMask;
+
+      // 2. Rhythmic chest breathing expansion
+      float breathMask = smoothstep(-0.24, 0.05, transformed.y)
+        * (1.0 - smoothstep(0.24, 0.52, transformed.y))
+        * smoothstep(-0.35, 0.06, transformed.z);
+      transformed.xz *= (1.0 + uBreath * 0.038 * breathMask);
+      transformed.y += uBreath * 0.014 * upperMask;
+
+      // 3. Alert avian head look-around (yaw, pitch, tilt) pivoted at base of neck
+      float headMask = smoothstep(0.22, 0.48, transformed.y);
+      if (headMask > 0.001) {
+        vec3 neckPivot = vec3(0.0, 0.35, 0.08);
+        vec3 rel = transformed - neckPivot;
+        mat3 headRot = rotY(uHeadYaw * headMask)
+          * rotX(uHeadPitch * headMask)
+          * rotZ(uHeadRoll * headMask);
+        transformed = neckPivot + headRot * rel;
+      }
+
+      // 4. Natural tail counterbalance bob & breeze sway
+      float tailMask = smoothstep(-0.26, -0.58, transformed.z);
+      if (tailMask > 0.001) {
+        vec3 tailPivot = vec3(0.0, -0.22, -0.32);
+        vec3 tRel = transformed - tailPivot;
+        mat3 tailRot = rotX(uTailPitch * tailMask) * rotY(uTailSway * tailMask);
+        transformed = tailPivot + tailRot * tRel;
+      }
+      `
+    );
+  };
+  material.needsUpdate = true;
+}
+
+// Compute the exact same anatomical deformation for 3D callout anchor points so pins stay locked to moving parts
+const _pivot = new THREE.Vector3();
+const _rel = new THREE.Vector3();
+const _euler = new THREE.Euler();
+
+function applyAnchorMotion(basePos, outPos, isHeadAnchor, isTailAnchor) {
+  outPos.copy(basePos);
+  const rawY = (basePos.y - birdOffsetY) / birdScale;
+
+  // Perch shift + breathing lift
+  const upperMask = THREE.MathUtils.smoothstep(rawY, -0.34, 0.08);
+  outPos.x += motionUniforms.uBodyShift.value * 0.022 * birdScale * upperMask;
+  outPos.y += (Math.abs(motionUniforms.uBodyShift.value) * 0.012 + motionUniforms.uBreath.value * 0.014) * birdScale * upperMask;
+
+  if (isHeadAnchor) {
+    const headMask = THREE.MathUtils.smoothstep(rawY, 0.22, 0.48);
+    _pivot.set(0.0, 0.35 * birdScale + birdOffsetY, 0.08 * birdScale);
+    _rel.copy(outPos).sub(_pivot);
+    _euler.set(
+      motionUniforms.uHeadPitch.value * headMask,
+      motionUniforms.uHeadYaw.value * headMask,
+      motionUniforms.uHeadRoll.value * headMask,
+      'YXZ'
+    );
+    _rel.applyEuler(_euler);
+    outPos.copy(_pivot).add(_rel);
+  } else if (isTailAnchor) {
+    const rawZ = basePos.z / birdScale;
+    const tailMask = THREE.MathUtils.smoothstep(-rawZ, 0.26, 0.58);
+    _pivot.set(0.0, -0.22 * birdScale + birdOffsetY, -0.32 * birdScale);
+    _rel.copy(outPos).sub(_pivot);
+    _euler.set(
+      motionUniforms.uTailPitch.value * tailMask,
+      motionUniforms.uTailSway.value * tailMask,
+      0,
+      'XYZ'
+    );
+    _rel.applyEuler(_euler);
+    outPos.copy(_pivot).add(_rel);
+  }
+}
 
 // Load public/models/wreathed-hornbill.glb (uses BASE_URL so GitHub Pages subpaths resolve cleanly)
 const loader = new GLTFLoader();
@@ -241,12 +383,14 @@ loader.load(
 
     const targetHeight = 2.25;
     const scale = targetHeight / rawSize.y;
+    birdScale = scale;
+    birdOffsetY = 0.16;
     model.scale.setScalar(scale);
 
     // Center X/Z and place feet right on top of the mossy branch
     model.position.set(
       -rawCenter.x * scale,
-      -rawCenter.y * scale + 0.16,
+      -rawCenter.y * scale + birdOffsetY,
       -rawCenter.z * scale
     );
 
@@ -263,6 +407,7 @@ loader.load(
             if (typeof m.roughness === 'number') {
               m.roughness = Math.min(0.92, Math.max(0.35, m.roughness));
             }
+            attachBirdMotionShader(m);
             birdMaterials.push(m);
           });
         }
@@ -552,6 +697,7 @@ function renderTextContent() {
   ui.btnZoomOut.title = t.tooltips.zoomOut;
   ui.btnZoomIn.title = t.tooltips.zoomIn;
   ui.btnReset.title = t.tooltips.reset;
+  ui.btnMotion.title = t.tooltips.motion;
   ui.btnAnnotations.title = t.tooltips.annotations;
   ui.btnFullscreen.title = t.tooltips.fullscreen;
 
@@ -657,6 +803,14 @@ ui.btnZoomOut.addEventListener('click', () => zoomCamera(1.22));
 ui.btnZoomIn.addEventListener('click', () => zoomCamera(0.8));
 ui.btnReset.addEventListener('click', () => resetCamera());
 
+ui.btnMotion.addEventListener('click', () => {
+  state.motionEnabled = !state.motionEnabled;
+  ui.btnMotion.classList.toggle('active', state.motionEnabled);
+  ui.btnMotion.setAttribute('aria-pressed', String(state.motionEnabled));
+  ui.iconMotionPause.classList.toggle('hidden', !state.motionEnabled);
+  ui.iconMotionPlay.classList.toggle('hidden', state.motionEnabled);
+});
+
 ui.btnAnnotations.addEventListener('click', () => {
   state.annotationsVisible = !state.annotationsVisible;
   ui.btnAnnotations.classList.toggle('active', state.annotationsVisible);
@@ -692,22 +846,100 @@ renderTextContent();
 applyGenderVisuals();
 
 const clock = new THREE.Clock();
+let motionTime = 0;
+
+// Smooth avian head-look choreography (alert poses with gentle holds, like a real perched hornbill)
+const HEAD_KEYFRAMES = [
+  { t: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+  { t: 1.8, yaw: 0.24, pitch: -0.05, roll: 0.06 },   // Curious glance right & slight tilt
+  { t: 3.4, yaw: 0.22, pitch: -0.03, roll: 0.05 },   // Hold attentively
+  { t: 5.0, yaw: -0.22, pitch: 0.06, roll: -0.07 },  // Alert turn left & slight peer down
+  { t: 6.7, yaw: -0.19, pitch: 0.05, roll: -0.05 },  // Hold
+  { t: 8.2, yaw: 0.08, pitch: -0.09, roll: 0.02 },   // Brief look up toward canopy
+  { t: 9.8, yaw: 0.0, pitch: 0.0, roll: 0.0 },       // Return to neutral profile
+];
+const HEAD_CYCLE = 11.2;
+
+function sampleHeadChoreography(time) {
+  const ct = time % HEAD_CYCLE;
+  let k0 = HEAD_KEYFRAMES[HEAD_KEYFRAMES.length - 1];
+  let k1 = HEAD_KEYFRAMES[0];
+  let segStart = k0.t;
+  let segEnd = HEAD_CYCLE;
+
+  for (let i = 0; i < HEAD_KEYFRAMES.length; i++) {
+    const next = HEAD_KEYFRAMES[(i + 1) % HEAD_KEYFRAMES.length];
+    const endT = i === HEAD_KEYFRAMES.length - 1 ? HEAD_CYCLE : next.t;
+    if (ct >= HEAD_KEYFRAMES[i].t && ct <= endT) {
+      k0 = HEAD_KEYFRAMES[i];
+      k1 = next;
+      segStart = k0.t;
+      segEnd = endT;
+      break;
+    }
+  }
+  const u = Math.min(1, Math.max(0, (ct - segStart) / Math.max(0.001, segEnd - segStart)));
+  // Quintic smoothstep for crisp-yet-organic avian head motion
+  const s = u * u * u * (u * (u * 6 - 15) + 10);
+  return {
+    yaw: THREE.MathUtils.lerp(k0.yaw, k1.yaw, s),
+    pitch: THREE.MathUtils.lerp(k0.pitch, k1.pitch, s),
+    roll: THREE.MathUtils.lerp(k0.roll, k1.roll, s),
+  };
+}
 
 function animate() {
   requestAnimationFrame(animate);
-  const elapsed = clock.getElapsedTime();
+  const delta = Math.min(0.05, clock.getDelta());
 
-  // Gentle natural perched breathing motion
+  if (state.motionEnabled) {
+    motionTime += delta;
+  }
+
+  // Lifelike multi-layered avian animation (smoothly relaxes to neutral when paused)
+  const targetBlend = state.motionEnabled ? 1.0 : 0.0;
+  const lerpRate = 1 - Math.exp(-delta * 5.5);
+
   if (loadedBirdRoot) {
-    specimenGroup.position.y = Math.sin(elapsed * 1.35) * 0.014;
-    specimenGroup.rotation.z = Math.sin(elapsed * 0.75) * 0.008;
+    const head = sampleHeadChoreography(motionTime);
+    const breath = Math.sin(motionTime * 2.15) * 0.5 + 0.5; // Gentle natural breathing
+    const tailPitch = Math.sin(motionTime * 1.45) * 0.065 + Math.sin(motionTime * 3.1) * 0.018;
+    const tailSway = Math.cos(motionTime * 0.95) * 0.045;
+    const bodyShift = Math.sin(motionTime * 0.65) * 0.55;
+
+    motionUniforms.uHeadYaw.value = THREE.MathUtils.lerp(motionUniforms.uHeadYaw.value, head.yaw * targetBlend, lerpRate);
+    motionUniforms.uHeadPitch.value = THREE.MathUtils.lerp(motionUniforms.uHeadPitch.value, head.pitch * targetBlend, lerpRate);
+    motionUniforms.uHeadRoll.value = THREE.MathUtils.lerp(motionUniforms.uHeadRoll.value, head.roll * targetBlend, lerpRate);
+    motionUniforms.uBreath.value = THREE.MathUtils.lerp(motionUniforms.uBreath.value, breath * targetBlend, lerpRate);
+    motionUniforms.uTailPitch.value = THREE.MathUtils.lerp(motionUniforms.uTailPitch.value, tailPitch * targetBlend, lerpRate);
+    motionUniforms.uTailSway.value = THREE.MathUtils.lerp(motionUniforms.uTailSway.value, tailSway * targetBlend, lerpRate);
+    motionUniforms.uBodyShift.value = THREE.MathUtils.lerp(motionUniforms.uBodyShift.value, bodyShift * targetBlend, lerpRate);
+
+    // Sync the 4 3D callout anchors & throat pouch ring with the moving head/tail
+    CALLOUT_ANCHORS.forEach((cfg) => {
+      const anchorObj = anchorObjects.get(cfg.id);
+      if (!anchorObj) return;
+      applyAnchorMotion(cfg.localPos, anchorObj.position, cfg.id <= 3, cfg.id === 4);
+    });
+    throatRing.position.copy(anchorObjects.get(1).position);
+  }
+
+  // Gentle rainforest breeze on the mossy branch leaves
+  const leaves = mossyBranch.userData.animatedLeaves;
+  if (leaves) {
+    for (let i = 0; i < leaves.length; i++) {
+      const lf = leaves[i];
+      const breeze = Math.sin(motionTime * 1.9 + lf.phase) * lf.amp * targetBlend;
+      lf.mesh.rotation.x = lf.baseRx + breeze;
+      lf.mesh.rotation.z = lf.baseRz + breeze * 0.7;
+    }
   }
 
   // Keep throat pouch indicator ring facing camera with soft pulse
   throatRing.quaternion.copy(camera.quaternion);
-  const pulse = 1 + Math.sin(elapsed * 2.8) * 0.14;
+  const pulse = 1 + Math.sin(motionTime * 2.8) * 0.14;
   throatRing.scale.setScalar(pulse);
-  throatRingMat.opacity = state.annotationsVisible ? 0.35 + Math.sin(elapsed * 2.8) * 0.15 : 0;
+  throatRingMat.opacity = state.annotationsVisible ? 0.35 + Math.sin(motionTime * 2.8) * 0.15 : 0;
 
   // Smooth camera transition
   if (camAnim.active) {

@@ -199,6 +199,8 @@ export function createMossyBranch() {
     { origin: new THREE.Vector3(1.24, 0.21, -0.14), count: 4, scale: 0.7 },
   ];
 
+  const animatedLeaves = [];
+
   leafClusters.forEach((cluster, cIdx) => {
     for (let i = 0; i < cluster.count; i++) {
       const leaf = new THREE.Mesh(
@@ -207,18 +209,25 @@ export function createMossyBranch() {
       );
       leaf.position.copy(cluster.origin);
       const angle = (i / cluster.count) * Math.PI * 1.4 - 0.7;
-      leaf.rotation.set(
-        0.55 + (i % 3) * 0.22,
-        angle + cIdx * 0.8,
-        -0.35 + (i % 2) * 0.45
-      );
+      const baseRx = 0.55 + (i % 3) * 0.22;
+      const baseRy = angle + cIdx * 0.8;
+      const baseRz = -0.35 + (i % 2) * 0.45;
+      leaf.rotation.set(baseRx, baseRy, baseRz);
       const s = cluster.scale * (0.82 + (i % 3) * 0.16);
       leaf.scale.setScalar(s);
       leaf.castShadow = true;
       leaf.receiveShadow = true;
       group.add(leaf);
+      animatedLeaves.push({
+        mesh: leaf,
+        baseRx,
+        baseRz,
+        phase: cIdx * 1.3 + i * 0.85,
+        amp: 0.045 + (i % 3) * 0.018,
+      });
     }
   });
 
+  group.userData.animatedLeaves = animatedLeaves;
   return group;
 }
