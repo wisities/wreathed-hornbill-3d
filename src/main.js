@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { UI_STRINGS, HORNBILL_SPECIES } from './data/species.js';
+import { SPECIES_VISUALS } from './data/speciesVisuals.js';
 import { createMossyBranch } from './scene/branch.js';
+import { createSpeciesAccessories } from './scene/speciesFeatures.js';
 import { hornbillVoice } from './audio/hornbillVoice.js';
 import {
   createRainforestEnvironment,
@@ -211,6 +213,13 @@ mossyBranch.position.set(0.0, -0.31, 0.06);
 mossyBranch.rotation.y = 0.08;
 specimenGroup.add(mossyBranch);
 
+// Species-specific 3D accessories (White-crowned / Bushy-crested crests & Helmeted tail streamers)
+const speciesAccessories = createSpeciesAccessories();
+specimenGroup.add(speciesAccessories.headAccessoryRoot);
+specimenGroup.add(speciesAccessories.tailAccessoryRoot);
+const HEAD_CREST_BASE_POS = new THREE.Vector3(0.0, 1.18, 0.14);
+const TAIL_STREAMER_BASE_POS = new THREE.Vector3(0.0, -0.78, -0.96);
+
 // Anatomical callout anchors in specimenGroup local space
 // Verified directly against normalized GLB vertex bounds (beak tip +Z=1.12, casque top Y=1.28, tail -Z=-1.12)
 const CALLOUT_ANCHORS = [
@@ -275,7 +284,7 @@ let loadedBirdRoot = null;
 let birdScale = 1.188;
 let birdOffsetY = 0.16;
 
-// Shared uniforms driving real-time organic avian animation + interactive pet/scratch reactions
+// Shared uniforms driving real-time organic avian animation + interactive pet/scratch + species morphing & recoloring
 const motionUniforms = {
   uHeadYaw: { value: 0 },
   uHeadPitch: { value: 0 },
@@ -286,26 +295,30 @@ const motionUniforms = {
   uBodyShift: { value: 0 },
   uFluff: { value: 0 },       // Happy feather puff & micro-shiver when petted
   uFluffTime: { value: 0 },   // High-frequency shimmer phase for feather ruffle
+  // Species-specific anatomical morphing & zone coloring uniforms
+  uCasqueScale: { value: 0.56 },
+  uCasqueCurve: { value: 0.0 },
+  uCasqueColor: { value: new THREE.Color(0xe2c78a) },
+  uBillColor: { value: new THREE.Color(0xf4eac8) },
+  uHeadColor: { value: new THREE.Color(0x7c3b20) },
+  uNeckColor: { value: new THREE.Color(0xf6f3ea) },
+  uBodyColor: { value: new THREE.Color(0x1a1c1e) },
+  uPouchColor: { value: new THREE.Color(0xfacc15) },
+  uPouchBar: { value: 1.0 },
+  uTailMode: { value: 0.0 },
+  uBellyWhite: { value: 0.0 },
 };
 
 /**
- * Patches the bird's PBR material with smooth anatomical vertex-space animation:
- * - Feet/claws stay 100% locked onto the mossy branch
- * - Head, beak, casque & throat perform alert avian look-around turns, nods & tilts
- * - Chest expands gently with breathing
- * - Tail bobs and counterbalances naturally
+ * Patches the bird's PBR material with:
+ * 1. Real-time species-specific casque morphing & anatomical zone recoloring (all 13 Thai hornbills!)
+ * 2. Smooth anatomical vertex-space animation (locked claws, head look-around, breathing, tail bob, pet fluff)
  */
 function attachBirdMotionShader(material) {
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uHeadYaw = motionUniforms.uHeadYaw;
-    shader.uniforms.uHeadPitch = motionUniforms.uHeadPitch;
-    shader.uniforms.uHeadRoll = motionUniforms.uHeadRoll;
-    shader.uniforms.uBreath = motionUniforms.uBreath;
-    shader.uniforms.uTailPitch = motionUniforms.uTailPitch;
-    shader.uniforms.uTailSway = motionUniforms.uTailSway;
-    shader.uniforms.uBodyShift = motionUniforms.uBodyShift;
-    shader.uniforms.uFluff = motionUniforms.uFluff;
-    shader.uniforms.uFluffTime = motionUniforms.uFluffTime;
+    Object.keys(motionUniforms).forEach((key) => {
+      shader.uniforms[key] = motionUniforms[key];
+    });
 
     shader.vertexShader =
       `
@@ -318,6 +331,9 @@ function attachBirdMotionShader(material) {
       uniform float uBodyShift;
       uniform float uFluff;
       uniform float uFluffTime;
+      uniform float uCasqueScale;
+      uniform float uCasqueCurve;
+      varying vec3 vBirdPos;
 
       mat3 rotX(float a) {
         float c = cos(a), s = sin(a);
@@ -337,6 +353,21 @@ function attachBirdMotionShader(material) {
       '#include <begin_vertex>',
       `
       #include <begin_vertex>
+      vBirdPos = position;
+
+      // 0. Species-specific casque height & upward horn-curve morphing
+      float casqueMask = smoothstep(0.75, 0.87, transformed.y)
+        * smoothstep(0.08, 0.26, transformed.z)
+        * (1.0 - smoothstep(0.56, 0.78, transformed.z));
+      if (casqueMask > 0.001) {
+        float baseY = 0.77;
+        float h = max(0.0, transformed.y - baseY);
+        transformed.y = baseY + h * mix(1.0, uCasqueScale, casqueMask);
+        // Upward & forward rhinoceros-horn curl on front of casque
+        float frontMask = smoothstep(0.30, 0.62, transformed.z);
+        transformed.y += uCasqueCurve * 0.42 * casqueMask * frontMask;
+        transformed.z += uCasqueCurve * 0.14 * casqueMask * frontMask;
+      }
 
       // 1. Subtle perch weight shift above the locked claws (claws around y ≈ -0.40)
       float upperMask = smoothstep(-0.34, 0.08, transformed.y);
@@ -369,6 +400,106 @@ function attachBirdMotionShader(material) {
         vec3 tRel = transformed - tailPivot;
         mat3 tailRot = rotX(uTailPitch * tailMask) * rotY(uTailSway * tailMask);
         transformed = tailPivot + tailRot * tRel;
+      }
+      `
+    );
+
+    shader.fragmentShader =
+      `
+      uniform vec3 uCasqueColor;
+      uniform vec3 uBillColor;
+      uniform vec3 uHeadColor;
+      uniform vec3 uNeckColor;
+      uniform vec3 uBodyColor;
+      uniform vec3 uPouchColor;
+      uniform float uPouchBar;
+      uniform float uTailMode;
+      uniform float uBellyWhite;
+      varying vec3 vBirdPos;
+      ` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      #include <map_fragment>
+
+      // Preserve subtle texture luminance variation so surfaces stay organic & detailed
+      float origLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+      float shadeMod = mix(0.76, 1.18, clamp(origLum, 0.0, 1.0));
+
+      // Keep the bird's eye & iris untouched for lifelike expression
+      float eyeDist = length(vec2(vBirdPos.y - 0.70, vBirdPos.z - 0.19));
+      float notEye = smoothstep(0.075, 0.12, eyeDist);
+
+      // 1. Casque color (top ridge above bill)
+      float fCasque = smoothstep(0.76, 0.84, vBirdPos.y)
+        * smoothstep(0.10, 0.25, vBirdPos.z)
+        * (1.0 - smoothstep(0.62, 0.78, vBirdPos.z));
+      diffuseColor.rgb = mix(diffuseColor.rgb, uCasqueColor * shadeMod, fCasque * 0.88);
+
+      // 2. Bill color (forward of face)
+      float fBill = smoothstep(0.32, 0.44, vBirdPos.z)
+        * smoothstep(0.26, 0.40, vBirdPos.y)
+        * (1.0 - fCasque);
+      diffuseColor.rgb = mix(diffuseColor.rgb, uBillColor * shadeMod, fBill * 0.84);
+
+      // 3. Crown & head color
+      float fHead = smoothstep(0.58, 0.70, vBirdPos.y)
+        * (1.0 - smoothstep(0.18, 0.34, vBirdPos.z))
+        * (1.0 - fCasque)
+        * notEye;
+      diffuseColor.rgb = mix(diffuseColor.rgb, uHeadColor * mix(0.82, 1.15, origLum), fHead * 0.86);
+
+      // 4. Neck color
+      float fNeck = smoothstep(0.22, 0.36, vBirdPos.y)
+        * (1.0 - smoothstep(0.55, 0.68, vBirdPos.y))
+        * (1.0 - smoothstep(0.20, 0.34, vBirdPos.z))
+        * notEye;
+      diffuseColor.rgb = mix(diffuseColor.rgb, uNeckColor * mix(0.84, 1.12, origLum), fNeck * 0.86);
+
+      // 5. Throat pouch & optional black diagonal bar (Wreathed vs Plain-pouched!)
+      float fPouch = smoothstep(0.46, 0.56, vBirdPos.y)
+        * (1.0 - smoothstep(0.66, 0.75, vBirdPos.y))
+        * smoothstep(0.08, 0.18, vBirdPos.z)
+        * (1.0 - smoothstep(0.30, 0.40, vBirdPos.z))
+        * notEye;
+      vec3 pouchCol = uPouchColor * mix(0.86, 1.12, origLum);
+      if (uPouchBar > 0.5) {
+        float barDist = abs((vBirdPos.y - 0.57) - (vBirdPos.z - 0.22) * 0.35);
+        float barMask = 1.0 - smoothstep(0.018, 0.032, barDist);
+        pouchCol = mix(pouchCol, vec3(0.05, 0.05, 0.06), barMask * 0.94);
+      }
+      diffuseColor.rgb = mix(diffuseColor.rgb, pouchCol, fPouch * 0.92);
+
+      // 6. Body plumage (brown for Brown hornbills, black for dark hornbills) & optional white belly (Oriental Pied)
+      float fBody = (1.0 - smoothstep(0.16, 0.32, vBirdPos.y))
+        * smoothstep(-0.46, -0.26, vBirdPos.z)
+        * smoothstep(-0.34, -0.18, vBirdPos.y); // preserve gray claws
+      diffuseColor.rgb = mix(diffuseColor.rgb, uBodyColor * mix(0.78, 1.16, origLum), fBody * 0.78);
+
+      if (uBellyWhite > 0.5) {
+        float fBelly = fBody * smoothstep(-0.14, 0.08, vBirdPos.z) * (1.0 - smoothstep(0.02, 0.16, vBirdPos.y));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.95, 0.93) * shadeMod, fBelly * 0.92);
+      }
+
+      // 7. Tail feather patterns (0=pure white, 1=white+black band, 2=half black/half white, 3=dark+white tip)
+      float fTail = smoothstep(-0.42, -0.54, vBirdPos.z);
+      if (fTail > 0.01) {
+        vec3 tailCol = vec3(0.95, 0.96, 0.93) * shadeMod;
+        if (uTailMode > 0.5 && uTailMode < 1.5) {
+          // Bold black central band (Great, Rhinoceros, Helmeted)
+          float band = smoothstep(-0.56, -0.60, vBirdPos.z) * (1.0 - smoothstep(-0.74, -0.78, vBirdPos.z));
+          tailCol = mix(tailCol, vec3(0.07, 0.08, 0.09), band * 0.94);
+        } else if (uTailMode >= 1.5 && uTailMode < 2.5) {
+          // Half-black base, half-white tip (Rufous-necked, Wrinkled)
+          float baseBlack = smoothstep(-0.72, -0.66, vBirdPos.z);
+          tailCol = mix(tailCol, vec3(0.08, 0.09, 0.10), baseBlack * 0.92);
+        } else if (uTailMode >= 2.5) {
+          // Dark tail with crisp white tips (Oriental Pied, Black, Bushy-crested, Brown)
+          float whiteTip = smoothstep(-0.76, -0.82, vBirdPos.z);
+          tailCol = mix(uBodyColor * shadeMod, vec3(0.94, 0.95, 0.93) * shadeMod, whiteTip);
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb, tailCol, fTail * 0.92);
       }
       `
     );
@@ -974,11 +1105,30 @@ function applyGenderVisuals() {
   throatAccentLight.intensity = isMale ? 0.95 : 1.1;
   throatRingMat.color.setHex(pouchCfg.ringHex);
 
-  // Subtle species + sex plumage tone tint on PBR material
-  const tintHex = isMale ? sp.modelTintMale : sp.modelTintFemale;
+  // Apply full anatomical species + sex visual profile (casque morph, zone colors, tail pattern, 3D accessories)
+  const vis = SPECIES_VISUALS[sp.id] || SPECIES_VISUALS.wreathed;
+  const sexVis = isMale ? vis.male : vis.female;
+  const billHex = !isMale && vis.femaleBillColor ? vis.femaleBillColor : vis.billColor;
+  const casqueHex = !isMale && vis.femaleBillColor ? vis.femaleBillColor : vis.casqueColor;
+
+  motionUniforms.uCasqueScale.value = vis.casqueScale;
+  motionUniforms.uCasqueCurve.value = vis.casqueCurve;
+  motionUniforms.uCasqueColor.value.setHex(casqueHex);
+  motionUniforms.uBillColor.value.setHex(billHex);
+  motionUniforms.uHeadColor.value.setHex(sexVis.head);
+  motionUniforms.uNeckColor.value.setHex(sexVis.neck);
+  motionUniforms.uBodyColor.value.setHex(sexVis.body);
+  motionUniforms.uPouchColor.value.setHex(sexVis.pouch);
+  motionUniforms.uPouchBar.value = vis.pouchBar ? 1.0 : 0.0;
+  motionUniforms.uTailMode.value = vis.tailMode;
+  motionUniforms.uBellyWhite.value = vis.bellyWhite ? 1.0 : 0.0;
+
+  speciesAccessories.applySpeciesAccessories(vis);
+
+  // Keep base material neutral white so our anatomical zone shader renders accurate species colors
   birdMaterials.forEach((mat) => {
     if (mat.color) {
-      mat.color.setHex(tintHex);
+      mat.color.setHex(0xffffff);
     }
   });
 }
@@ -1457,13 +1607,29 @@ function animate() {
     const nextScale = THREE.MathUtils.lerp(curScale, targetSpecimenScale, lerpRate);
     specimenGroup.scale.setScalar(nextScale);
 
-    // Sync the 4 3D callout anchors & throat pouch ring with the moving head/tail
+    // Sync the 4 3D callout anchors, throat pouch ring & species 3D accessories with moving head/tail
     CALLOUT_ANCHORS.forEach((cfg) => {
       const anchorObj = anchorObjects.get(cfg.id);
       if (!anchorObj) return;
       applyAnchorMotion(cfg.localPos, anchorObj.position, cfg.id <= 3, cfg.id === 4);
     });
     throatRing.position.copy(anchorObjects.get(1).position);
+
+    applyAnchorMotion(HEAD_CREST_BASE_POS, speciesAccessories.headAccessoryRoot.position, true, false);
+    speciesAccessories.headAccessoryRoot.rotation.set(
+      motionUniforms.uHeadPitch.value,
+      motionUniforms.uHeadYaw.value,
+      motionUniforms.uHeadRoll.value,
+      'YXZ'
+    );
+
+    applyAnchorMotion(TAIL_STREAMER_BASE_POS, speciesAccessories.tailAccessoryRoot.position, false, true);
+    speciesAccessories.tailAccessoryRoot.rotation.set(
+      motionUniforms.uTailPitch.value,
+      motionUniforms.uTailSway.value,
+      0,
+      'XYZ'
+    );
   }
 
   // Gentle rainforest breeze on the mossy branch leaves
