@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { CONTENT } from './data/content.js';
+import { UI_STRINGS, HORNBILL_SPECIES } from './data/species.js';
 import { createMossyBranch } from './scene/branch.js';
 import { hornbillVoice } from './audio/hornbillVoice.js';
 import {
@@ -16,6 +16,9 @@ import {
 const state = {
   lang: 'th',
   gender: 'male', // 'male' | 'female'
+  speciesId: HORNBILL_SPECIES[0].id,
+  searchQuery: '',
+  dropdownOpen: false,
   annotationsVisible: true,
   motionEnabled: true,
   soundEnabled: true,
@@ -23,6 +26,10 @@ const state = {
   activeCalloutId: null,
   dykOpen: false,
 };
+
+function getCurrentSpecies() {
+  return HORNBILL_SPECIES.find((s) => s.id === state.speciesId) || HORNBILL_SPECIES[0];
+}
 
 // ---------------------------------------------------------------------------
 // DOM References
@@ -48,9 +55,21 @@ const ui = {
   pouchSwatch: document.getElementById('pouch-swatch'),
   iucnLabel: document.getElementById('ui-iucn-label'),
   iucnBadge: document.getElementById('ui-iucn-badge'),
+  iucnScale: document.getElementById('iucn-scale'),
   sizeLabel: document.getElementById('ui-size-label'),
   sizeValue: document.getElementById('ui-size-value'),
+  sizeBarBase: document.getElementById('size-bar-base'),
+  sizeBarRange: document.getElementById('size-bar-range'),
   childMarker: document.getElementById('ui-child-marker'),
+  speciesPicker: document.getElementById('species-picker'),
+  speciesSearch: document.getElementById('species-search'),
+  speciesSearchClear: document.getElementById('species-search-clear'),
+  speciesPrev: document.getElementById('species-prev'),
+  speciesNext: document.getElementById('species-next'),
+  speciesListToggle: document.getElementById('species-list-toggle'),
+  speciesDropdown: document.getElementById('species-dropdown'),
+  speciesDropdownMeta: document.getElementById('species-dropdown-meta'),
+  speciesList: document.getElementById('species-list'),
   habitatLabel: document.getElementById('ui-habitat-label'),
   habitatValue: document.getElementById('ui-habitat-value'),
   dykTitle: document.getElementById('ui-dyk-title'),
@@ -715,32 +734,179 @@ function updateAnnotationsProjection() {
 }
 
 // ---------------------------------------------------------------------------
-// UI Localization & Gender State Synchronization
+// UI Localization, Species Search/Selector & Gender Synchronization
 // ---------------------------------------------------------------------------
+const IUCN_STYLES = {
+  LC: {
+    step: 'bg-emerald-600 text-white shadow-[0_4px_12px_rgba(5,150,105,0.35)] ring-2 ring-emerald-300/80',
+    badge: 'text-emerald-800 bg-emerald-100 border-emerald-300/70',
+    pill: 'bg-emerald-100 text-emerald-800',
+  },
+  NT: {
+    step: 'bg-teal-600 text-white shadow-[0_4px_12px_rgba(13,148,136,0.35)] ring-2 ring-teal-300/80',
+    badge: 'text-teal-800 bg-teal-100 border-teal-300/70',
+    pill: 'bg-teal-100 text-teal-800',
+  },
+  VU: {
+    step: 'bg-amber-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)] ring-2 ring-amber-300/80',
+    badge: 'text-amber-800 bg-amber-100 border-amber-300/70',
+    pill: 'bg-amber-100 text-amber-800',
+  },
+  EN: {
+    step: 'bg-orange-600 text-white shadow-[0_4px_12px_rgba(234,88,12,0.35)] ring-2 ring-orange-300/80',
+    badge: 'text-orange-800 bg-orange-100 border-orange-300/70',
+    pill: 'bg-orange-100 text-orange-800',
+  },
+  CR: {
+    step: 'bg-red-600 text-white shadow-[0_4px_12px_rgba(220,38,38,0.38)] ring-2 ring-red-300/80',
+    badge: 'text-red-800 bg-red-100 border-red-300/70',
+    pill: 'bg-red-100 text-red-800',
+  },
+};
+
+let targetSpecimenScale = 1.0;
+
+function filterSpeciesList(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return HORNBILL_SPECIES;
+  return HORNBILL_SPECIES.filter((sp) => {
+    const hay = [
+      sp.th.name,
+      sp.th.commonEn,
+      sp.th.sci,
+      sp.th.tagline,
+      sp.th.habitat,
+      sp.en.name,
+      sp.en.habitat,
+      sp.iucn,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function renderSpeciesDropdown() {
+  const t = UI_STRINGS[state.lang];
+  const matches = filterSpeciesList(state.searchQuery);
+  ui.speciesDropdownMeta.textContent = t.speciesCount(matches.length, HORNBILL_SPECIES.length);
+  ui.speciesSearchClear.classList.toggle('hidden', state.searchQuery.length === 0);
+
+  if (matches.length === 0) {
+    ui.speciesList.innerHTML = `<div class="px-3.5 py-4 text-center text-xs text-forest-700/70">${t.noResults}</div>`;
+    return;
+  }
+
+  ui.speciesList.innerHTML = matches
+    .map((sp) => {
+      const loc = sp[state.lang];
+      const isSelected = sp.id === state.speciesId;
+      const iucnPill = IUCN_STYLES[sp.iucn]?.pill || IUCN_STYLES.VU.pill;
+      return `
+        <button type="button" data-species-id="${sp.id}" class="w-full text-left px-3 py-2 flex items-center gap-2.5 transition-colors ${
+          isSelected ? 'bg-sage-200/75' : 'hover:bg-sage-100/80'
+        }">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15" style="background:${sp.accentHex}"></span>
+          <div class="min-w-0 flex-1">
+            <p class="text-[12px] font-semibold text-forest-950 truncate">${loc.name}</p>
+            <p class="text-[10.5px] font-serif italic text-forest-700/80 truncate">${loc.sci}</p>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${iucnPill}">${sp.iucn}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  ui.speciesList.querySelectorAll('button[data-species-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectSpecies(btn.getAttribute('data-species-id'));
+      setDropdownOpen(false);
+    });
+  });
+}
+
+function setDropdownOpen(open) {
+  state.dropdownOpen = open;
+  ui.speciesDropdown.classList.toggle('hidden', !open);
+  if (open) {
+    renderSpeciesDropdown();
+  }
+}
+
+function selectSpecies(id) {
+  const sp = HORNBILL_SPECIES.find((s) => s.id === id);
+  if (!sp) return;
+  state.speciesId = sp.id;
+  targetSpecimenScale = sp.scaleFactor;
+  hornbillVoice.setPitchScale(sp.voicePitch);
+
+  renderTextContent();
+  applyGenderVisuals();
+  if (state.dropdownOpen) {
+    renderSpeciesDropdown();
+  }
+  // Reset dyk height if currently open so new text never clips
+  if (state.dykOpen) {
+    ui.dykContent.style.maxHeight = `${ui.dykContent.scrollHeight + 24}px`;
+  }
+}
+
+function stepSpecies(delta) {
+  const idx = HORNBILL_SPECIES.findIndex((s) => s.id === state.speciesId);
+  const nextIdx = (idx + delta + HORNBILL_SPECIES.length) % HORNBILL_SPECIES.length;
+  selectSpecies(HORNBILL_SPECIES[nextIdx].id);
+}
+
 function renderTextContent() {
-  const t = CONTENT[state.lang];
+  const t = UI_STRINGS[state.lang];
+  const sp = getCurrentSpecies();
+  const loc = sp[state.lang];
+  const spIndex = HORNBILL_SPECIES.findIndex((s) => s.id === sp.id) + 1;
+
   document.documentElement.lang = state.lang;
 
   ui.eyebrow.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-forest-600"></span>${t.eyebrow}`;
-  ui.title.textContent = t.title;
-  ui.subtitle.innerHTML = `${t.subtitleCommon} <span class="not-italic text-forest-700/50 mx-1">·</span> <span>${t.subtitleSci}</span>`;
-  ui.tagline.textContent = t.tagline;
+  ui.speciesSearch.placeholder = t.searchPlaceholder;
+  ui.speciesListToggle.textContent = `${spIndex}/${HORNBILL_SPECIES.length}`;
+
+  ui.title.textContent = loc.name;
+  ui.subtitle.innerHTML = `${loc.commonEn} <span class="not-italic text-forest-700/50 mx-1">·</span> <span>${loc.sci}</span>`;
+  ui.tagline.textContent = loc.tagline;
 
   ui.genderLabel.textContent = t.genderLabel;
   ui.maleLabel.textContent = t.maleLabel;
   ui.femaleLabel.textContent = t.femaleLabel;
-  ui.genderDesc.textContent = t.genderDesc[state.gender];
+  ui.genderDesc.textContent = loc.genderDesc[state.gender];
 
+  // Dynamic IUCN Red List highlight & color
   ui.iucnLabel.textContent = t.iucnLabel;
-  ui.iucnBadge.textContent = t.iucnBadge;
+  const iucnStyle = IUCN_STYLES[sp.iucn] || IUCN_STYLES.VU;
+  ui.iucnBadge.textContent = t.iucnNames[sp.iucn];
+  ui.iucnBadge.className = `text-[11px] font-semibold border px-2 py-0.5 rounded-full ${iucnStyle.badge}`;
+
+  ui.iucnScale.querySelectorAll('.iucn-step').forEach((el) => {
+    const code = el.getAttribute('data-iucn');
+    if (code === sp.iucn) {
+      el.className = `iucn-step active text-center py-1.5 rounded-lg text-[12px] font-bold transition-all ${iucnStyle.step}`;
+    } else {
+      el.className = 'iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45 transition-all';
+    }
+  });
+
+  // Dynamic Body Length comparison bar (0 to 130 cm scale, 120 cm child marker at 92.3%)
   ui.sizeLabel.textContent = t.sizeLabel;
-  ui.sizeValue.textContent = t.sizeValue;
+  ui.sizeValue.textContent = loc.sizeValue;
   ui.childMarker.textContent = t.childMarker;
+  const basePct = Math.min(100, (sp.cmMin / 130) * 100);
+  const rangePct = Math.min(100 - basePct, Math.max(4, ((sp.cmMax - sp.cmMin) / 130) * 100));
+  ui.sizeBarBase.style.width = `${basePct.toFixed(1)}%`;
+  ui.sizeBarRange.style.left = `${basePct.toFixed(1)}%`;
+  ui.sizeBarRange.style.width = `${rangePct.toFixed(1)}%`;
 
   ui.habitatLabel.textContent = t.habitatLabel;
-  ui.habitatValue.textContent = t.habitatValue;
+  ui.habitatValue.textContent = loc.habitat;
   ui.dykTitle.textContent = t.dykTitle;
-  ui.dykBody.textContent = t.dykBody;
+  ui.dykBody.textContent = loc.dyk;
   ui.hint.textContent = t.hint;
   ui.loadingTitle.textContent = t.loadingTitle;
   ui.mobilePanelToggle.querySelector('span').textContent = t.mobileToggle;
@@ -758,8 +924,8 @@ function renderTextContent() {
     petStatusText.textContent = t.pet.modeActive;
   }
 
-  // Update 4 callout card texts
-  t.callouts.forEach((c) => {
+  // Update 4 callout card texts for the active species
+  loc.callouts.forEach((c) => {
     const card = cardElements.get(c.id);
     if (!card) return;
     card.querySelector('.callout-card-title').textContent = c.title;
@@ -774,10 +940,16 @@ function renderTextContent() {
   ui.langEn.className = `toggle-pill px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all ${
     !isTh ? 'bg-forest-900 text-white shadow-sm' : 'text-forest-800/80 hover:text-forest-950'
   }`;
+
+  if (state.dropdownOpen) {
+    renderSpeciesDropdown();
+  }
 }
 
 function applyGenderVisuals() {
   const isMale = state.gender === 'male';
+  const sp = getCurrentSpecies();
+  const pouchCfg = sp.pouchColors[state.gender];
 
   // Update gender toggle buttons
   ui.genderMale.className = `gender-btn flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full transition-all ${
@@ -787,25 +959,26 @@ function applyGenderVisuals() {
     !isMale ? 'bg-forest-900 text-white shadow-sm' : 'text-forest-800/80 hover:text-forest-950'
   }`;
 
-  // Update throat pouch visual swatch
-  ui.pouchSwatch.className = `shrink-0 mt-0.5 w-8 h-8 rounded-xl border border-black/10 shadow-inner relative overflow-hidden transition-colors duration-300 ${
-    isMale
-      ? 'bg-gradient-to-b from-amber-300 to-amber-400'
-      : 'bg-gradient-to-b from-sky-300 to-sky-500'
-  }`;
+  // Update throat pouch visual swatch & optional black bar
+  ui.pouchSwatch.className = `shrink-0 mt-0.5 w-8 h-8 rounded-xl border border-black/10 shadow-inner relative overflow-hidden transition-colors duration-300 bg-gradient-to-b ${pouchCfg.grad}`;
+  const barEl = ui.pouchSwatch.firstElementChild;
+  if (barEl) {
+    barEl.style.display = pouchCfg.bar ? 'block' : 'none';
+  }
 
   // Update gender description text
-  ui.genderDesc.textContent = CONTENT[state.lang].genderDesc[state.gender];
+  ui.genderDesc.textContent = sp[state.lang].genderDesc[state.gender];
 
   // Subtle 3D throat pouch light & indicator ring shift
-  throatAccentLight.color.setHex(isMale ? 0xfbbf24 : 0x38bdf8);
+  throatAccentLight.color.setHex(pouchCfg.ringHex);
   throatAccentLight.intensity = isMale ? 0.95 : 1.1;
-  throatRingMat.color.setHex(isMale ? 0xfacc15 : 0x38bdf8);
+  throatRingMat.color.setHex(pouchCfg.ringHex);
 
-  // Subtle overall plumage warmth shift on PBR material
+  // Subtle species + sex plumage tone tint on PBR material
+  const tintHex = isMale ? sp.modelTintMale : sp.modelTintFemale;
   birdMaterials.forEach((mat) => {
     if (mat.color) {
-      mat.color.setHex(isMale ? 0xffffff : 0xedf4ff);
+      mat.color.setHex(tintHex);
     }
   });
 }
@@ -910,7 +1083,7 @@ function spawnPetParticle(clientX, clientY, zone) {
 }
 
 function showPetToast(zone, durationMs = 2000) {
-  const t = CONTENT[state.lang].pet;
+  const t = UI_STRINGS[state.lang].pet;
   const emojiMap = { head: '💛', throat: '✨', belly: '🪶', tail: '🎵' };
   petStatusEmoji.textContent = zone ? emojiMap[zone] : '✋';
   petStatusText.textContent = zone ? t[zone] : t.modeActive;
@@ -925,7 +1098,7 @@ function showPetToast(zone, durationMs = 2000) {
     petState.toastTimer = setTimeout(() => {
       if (state.petMode) {
         petStatusEmoji.textContent = '✋';
-        petStatusText.textContent = CONTENT[state.lang].pet.modeActive;
+        petStatusText.textContent = UI_STRINGS[state.lang].pet.modeActive;
       }
     }, durationMs);
   }
@@ -1055,6 +1228,50 @@ window.addEventListener('pointerup', (e) => {
     if (hit) {
       triggerPetReaction(hit, e.clientX, e.clientY, 1.0);
     }
+  }
+});
+
+// Species Search & Selector events
+ui.speciesSearch.addEventListener('focus', () => {
+  setDropdownOpen(true);
+});
+
+ui.speciesSearch.addEventListener('input', (e) => {
+  state.searchQuery = e.target.value;
+  setDropdownOpen(true);
+});
+
+ui.speciesSearch.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    setDropdownOpen(false);
+    ui.speciesSearch.blur();
+  } else if (e.key === 'Enter') {
+    const matches = filterSpeciesList(state.searchQuery);
+    if (matches.length > 0) {
+      selectSpecies(matches[0].id);
+      setDropdownOpen(false);
+      ui.speciesSearch.blur();
+    }
+  }
+});
+
+ui.speciesSearchClear.addEventListener('click', () => {
+  state.searchQuery = '';
+  ui.speciesSearch.value = '';
+  renderSpeciesDropdown();
+  ui.speciesSearch.focus();
+});
+
+ui.speciesListToggle.addEventListener('click', () => {
+  setDropdownOpen(!state.dropdownOpen);
+});
+
+ui.speciesPrev.addEventListener('click', () => stepSpecies(-1));
+ui.speciesNext.addEventListener('click', () => stepSpecies(1));
+
+document.addEventListener('pointerdown', (e) => {
+  if (state.dropdownOpen && !ui.speciesPicker.contains(e.target)) {
+    setDropdownOpen(false);
   }
 });
 
@@ -1234,6 +1451,11 @@ function animate() {
     );
     motionUniforms.uFluff.value = petState.fluff;
     motionUniforms.uFluffTime.value = performance.now() * 0.001;
+
+    // Smoothly scale specimen to reflect real body-size proportion of selected species
+    const curScale = specimenGroup.scale.x;
+    const nextScale = THREE.MathUtils.lerp(curScale, targetSpecimenScale, lerpRate);
+    specimenGroup.scale.setScalar(nextScale);
 
     // Sync the 4 3D callout anchors & throat pouch ring with the moving head/tail
     CALLOUT_ANCHORS.forEach((cfg) => {

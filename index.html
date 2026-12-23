@@ -117,6 +117,39 @@
         </div>
       </div>
 
+      <!-- Species Search & Selector (All 13 Thai Hornbill Species) -->
+      <div class="relative z-20" id="species-picker">
+        <div class="flex items-center gap-1.5">
+          <div class="relative flex-1">
+            <svg class="w-3.5 h-3.5 text-forest-700/70 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              id="species-search"
+              type="text"
+              autocomplete="off"
+              placeholder="ค้นหาชื่อนก, ชื่อวิทย์, IUCN, ถิ่นอาศัย..."
+              class="w-full pl-8 pr-7 py-1.5 rounded-xl bg-white/90 border border-forest-900/12 text-[12px] text-forest-950 placeholder:text-forest-700/55 focus:outline-none focus:ring-2 focus:ring-forest-700/30 focus:border-forest-700/40 transition-all"
+            />
+            <button id="species-search-clear" type="button" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-forest-900/10 hover:bg-forest-900/20 text-forest-800 flex items-center justify-center text-[10px] leading-none" aria-label="Clear search">✕</button>
+          </div>
+          <div class="inline-flex items-center rounded-xl bg-white/90 border border-forest-900/12 overflow-hidden shrink-0">
+            <button id="species-prev" type="button" class="px-2 py-1.5 text-forest-800 hover:bg-sage-200/70 text-xs font-bold transition-colors" title="ชนิดก่อนหน้า">‹</button>
+            <button id="species-list-toggle" type="button" class="px-2 py-1.5 text-[11px] font-semibold text-forest-900 hover:bg-sage-200/70 border-x border-forest-900/10 transition-colors tabular-nums" title="เลือกชนิดนกเงือก">1/13</button>
+            <button id="species-next" type="button" class="px-2 py-1.5 text-forest-800 hover:bg-sage-200/70 text-xs font-bold transition-colors" title="ชนิดถัดไป">›</button>
+          </div>
+        </div>
+
+        <!-- Dropdown Species Catalog List -->
+        <div id="species-dropdown" class="hidden absolute left-0 right-0 mt-1.5 rounded-2xl bg-white/98 backdrop-blur-xl border border-forest-900/15 shadow-[0_18px_40px_rgba(20,38,24,0.2)] overflow-hidden">
+          <div id="species-dropdown-meta" class="px-3 py-1.5 text-[10.5px] font-medium text-forest-700/80 bg-sage-100/80 border-b border-forest-900/[0.07]">
+            แสดง 13 จาก 13 ชนิด
+          </div>
+          <div id="species-list" class="max-h-[260px] overflow-y-auto divide-y divide-forest-900/[0.06]"></div>
+        </div>
+      </div>
+
       <!-- Title Block -->
       <header class="space-y-1">
         <h1 id="ui-title" class="text-[26px] leading-[1.18] font-bold tracking-tight text-forest-950">นกเงือกกรามช้าง</h1>
@@ -163,12 +196,12 @@
           <span id="ui-iucn-label" class="text-[11px] font-semibold uppercase tracking-wider text-forest-700/90">สถานะการอนุรักษ์ (IUCN)</span>
           <span id="ui-iucn-badge" class="text-[11px] font-semibold text-amber-800 bg-amber-100 border border-amber-300/70 px-2 py-0.5 rounded-full">มีแนวโน้มใกล้สูญพันธุ์</span>
         </div>
-        <div class="grid grid-cols-5 gap-1.5 pt-0.5" aria-label="IUCN Red List Scale">
-          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">LC</div>
-          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">NT</div>
-          <div class="iucn-step active text-center py-1.5 rounded-lg text-[12px] font-bold bg-amber-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)] ring-2 ring-amber-300/80">VU</div>
-          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">EN</div>
-          <div class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45">CR</div>
+        <div id="iucn-scale" class="grid grid-cols-5 gap-1.5 pt-0.5" aria-label="IUCN Red List Scale">
+          <div data-iucn="LC" class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45 transition-all">LC</div>
+          <div data-iucn="NT" class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45 transition-all">NT</div>
+          <div data-iucn="VU" class="iucn-step active text-center py-1.5 rounded-lg text-[12px] font-bold bg-amber-500 text-white shadow-[0_4px_12px_rgba(217,119,6,0.35)] ring-2 ring-amber-300/80 transition-all">VU</div>
+          <div data-iucn="EN" class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45 transition-all">EN</div>
+          <div data-iucn="CR" class="iucn-step text-center py-1.5 rounded-lg text-[11px] font-semibold bg-forest-950/[0.05] text-forest-900/45 transition-all">CR</div>
         </div>
       </section>
 
@@ -182,10 +215,10 @@
         <!-- Visual scale (0 to 130 cm) -->
         <div class="relative pt-1 pb-5">
           <div class="h-2.5 w-full rounded-full bg-forest-950/[0.08] relative overflow-hidden">
-            <!-- Base body length up to 100 cm (76.9% of 130) -->
-            <div class="absolute inset-y-0 left-0 rounded-l-full bg-forest-600/40" style="width: 76.9%;"></div>
-            <!-- Highlighted range 100-117 cm (76.9% to 90.0%) -->
-            <div class="absolute inset-y-0 rounded-r-full bg-forest-800" style="left: 76.9%; width: 13.1%;"></div>
+            <!-- Base body length up to cmMin -->
+            <div id="size-bar-base" class="absolute inset-y-0 left-0 rounded-l-full bg-forest-600/40 transition-all duration-300" style="width: 76.9%;"></div>
+            <!-- Highlighted range cmMin-cmMax -->
+            <div id="size-bar-range" class="absolute inset-y-0 rounded-r-full bg-forest-800 transition-all duration-300" style="left: 76.9%; width: 13.1%;"></div>
           </div>
 
           <!-- 120 cm Child Reference Marker (92.3% of 130) -->

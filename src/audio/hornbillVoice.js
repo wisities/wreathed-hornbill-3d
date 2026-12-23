@@ -6,6 +6,7 @@ class HornbillVoice {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.pitchScale = 1.0;
     this.lastVoiceTime = 0;
     this.lastRustleTime = 0;
     this.noiseBuffer = null;
@@ -48,6 +49,10 @@ class HornbillVoice {
 
   setEnabled(enabled) {
     this.enabled = enabled;
+  }
+
+  setPitchScale(scale) {
+    this.pitchScale = scale || 1.0;
   }
 
   /**
@@ -168,8 +173,8 @@ class HornbillVoice {
     if (!ctx) return;
 
     const t0 = ctx.currentTime + 0.01;
-    // Slight natural pitch variation each time so it never feels robotic
-    const jitter = 0.96 + Math.random() * 0.08;
+    // Slight natural pitch variation scaled by species body size
+    const jitter = (0.96 + Math.random() * 0.08) * this.pitchScale;
 
     if (zone === 'head') {
       // Warm, blissful two-note affectionate coo ("kroo-kroo~")
