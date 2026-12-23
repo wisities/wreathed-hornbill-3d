@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CONTENT } from './data/content.js';
 import { createMossyBranch } from './scene/branch.js';
+import { hornbillVoice } from './audio/hornbillVoice.js';
 
 // ---------------------------------------------------------------------------
 // Application State
@@ -13,6 +14,7 @@ const state = {
   gender: 'male', // 'male' | 'female'
   annotationsVisible: true,
   motionEnabled: true,
+  soundEnabled: true,
   petMode: false,
   activeCalloutId: null,
   dykOpen: false,
@@ -61,6 +63,9 @@ const ui = {
   btnZoomOut: document.getElementById('btn-zoom-out'),
   btnZoomIn: document.getElementById('btn-zoom-in'),
   btnReset: document.getElementById('btn-reset'),
+  btnSound: document.getElementById('btn-sound'),
+  iconSoundOn: document.getElementById('icon-sound-on'),
+  iconSoundOff: document.getElementById('icon-sound-off'),
   btnPet: document.getElementById('btn-pet'),
   btnMotion: document.getElementById('btn-motion'),
   iconMotionPause: document.getElementById('icon-motion-pause'),
@@ -710,6 +715,7 @@ function renderTextContent() {
   ui.btnZoomOut.title = t.tooltips.zoomOut;
   ui.btnZoomIn.title = t.tooltips.zoomIn;
   ui.btnReset.title = t.tooltips.reset;
+  ui.btnSound.title = t.tooltips.sound;
   ui.btnPet.title = t.tooltips.pet;
   ui.btnMotion.title = t.tooltips.motion;
   ui.btnAnnotations.title = t.tooltips.annotations;
@@ -840,46 +846,8 @@ const petState = {
   fluff: 0,
 };
 
-let audioCtx = null;
-
-/**
- * Plays a soft, warm, organic hornbill happy chirp/coo via Web Audio API.
- */
 function playHappyChirp(zone) {
-  const now = performance.now();
-  if (now - petState.lastSoundTime < 900) return;
-  petState.lastSoundTime = now;
-
-  try {
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      audioCtx = new AC();
-    }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
-    const t0 = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = 'triangle';
-
-    const baseFreq = zone === 'tail' ? 540 : zone === 'head' ? 430 : 370;
-    osc.frequency.setValueAtTime(baseFreq, t0);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.28, t0 + 0.09);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.92, t0 + 0.22);
-
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(0.045, t0 + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
-
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(t0);
-    osc.stop(t0 + 0.25);
-  } catch {
-    // Ignore audio errors if blocked by browser policy
-  }
+  hornbillVoice.playZoneCall(zone);
 }
 
 function spawnPetParticle(clientX, clientY, zone) {
@@ -998,6 +966,7 @@ function setPetMode(enabled) {
 
 // Canvas pointer events for continuous rubbing (in Pet Mode or Shift+Drag) and tap-to-pet (always on!)
 canvas.addEventListener('pointerdown', (e) => {
+  hornbillVoice.unlock();
   petState.pointerDownPos = { x: e.clientX, y: e.clientY };
   petState.lastRubPos = { x: e.clientX, y: e.clientY };
 
@@ -1060,7 +1029,24 @@ window.addEventListener('pointerup', (e) => {
 ui.btnZoomOut.addEventListener('click', () => zoomCamera(1.22));
 ui.btnZoomIn.addEventListener('click', () => zoomCamera(0.8));
 ui.btnReset.addEventListener('click', () => resetCamera());
-ui.btnPet.addEventListener('click', () => setPetMode(!state.petMode));
+
+ui.btnSound.addEventListener('click', () => {
+  state.soundEnabled = !state.soundEnabled;
+  hornbillVoice.setEnabled(state.soundEnabled);
+  ui.btnSound.classList.toggle('active', state.soundEnabled);
+  ui.btnSound.setAttribute('aria-pressed', String(state.soundEnabled));
+  ui.iconSoundOn.classList.toggle('hidden', !state.soundEnabled);
+  ui.iconSoundOff.classList.toggle('hidden', state.soundEnabled);
+  if (state.soundEnabled) {
+    hornbillVoice.unlock();
+    hornbillVoice.playZoneCall('head');
+  }
+});
+
+ui.btnPet.addEventListener('click', () => {
+  hornbillVoice.unlock();
+  setPetMode(!state.petMode);
+});
 
 ui.btnMotion.addEventListener('click', () => {
   state.motionEnabled = !state.motionEnabled;
